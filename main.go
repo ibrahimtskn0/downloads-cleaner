@@ -25,7 +25,7 @@ func main() {
 	flag.Parse()
 
 	if !*cli {
-		startGUI()
+		startWails()
 		return
 	}
 

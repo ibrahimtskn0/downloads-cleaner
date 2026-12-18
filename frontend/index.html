@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<title>Downloads Cleaner</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div id="app">
+  <nav class="sidebar">
+    <div class="sidebar-brand">
+      <span class="icon-square" id="brandIcon"></span>
+      Downloads Cleaner
+    </div>
+
+    <div class="nav-row" data-page="edit"><span class="nav-ico"></span>Düzenle</div>
+    <div class="nav-row" data-page="categories"><span class="nav-ico"></span>Kategoriler</div>
+    <div class="nav-row" data-page="history"><span class="nav-ico"></span>Geçmiş</div>
+    <div class="nav-row" data-page="settings"><span class="nav-ico"></span>Ayarlar</div>
+
+    <div class="sidebar-spacer"></div>
+    <div class="sidebar-footer">v1.0 · Wails</div>
+  </nav>
+
+  <main class="main">
+
+    <!-- ================= Düzenle: Tara ================= -->
+    <section id="page-edit-scan" class="page">
+      <h1 class="page-title">Düzenle</h1>
+      <p class="page-subtitle">İndirilenler klasörünüzü kategori klasörlerine ayırın.</p>
+
+      <div class="folder-bar">
+        <div class="folder-path" id="folderPathText">Henüz bir klasör seçilmedi.</div>
+        <button class="btn" id="btnUseDownloads">İndirilenler'i kullan</button>
+        <button class="btn" id="btnChooseFolder">Klasör seç…</button>
+      </div>
+
+      <div class="option-grid">
+        <label class="checkbox-row"><input type="checkbox" id="optSubdirs" /> Alt klasörleri de tara</label>
+        <label class="checkbox-row"><input type="checkbox" id="optPreserve" /> Alt klasör yapısını koru</label>
+        <label class="checkbox-row"><input type="checkbox" id="optSkipHidden" /> Gizli/sistem dosyalarını atla</label>
+        <label class="checkbox-row"><input type="checkbox" id="optSkipHalf" /> Yarım indirmeleri atla (.crdownload/.part)</label>
+      </div>
+
+      <div class="row gap-12" style="margin-bottom:16px">
+        <button class="btn btn-primary" id="btnScan">Tara</button>
+        <span class="muted" id="scanStatusText"></span>
+      </div>
+
+      <div id="scanSummary" class="summary-strip hidden">
+        <div class="summary-tile"><div class="label">Taşınacak</div><div class="value" id="sumCount">0 dosya</div></div>
+        <div class="summary-tile"><div class="label">Toplam boyut</div><div class="value" id="sumSize">0 B</div></div>
+        <div class="summary-tile"><div class="label">Atlanacak</div><div class="value" id="sumSkipped">0 dosya</div></div>
+      </div>
+
+      <div class="row" style="justify-content:flex-end" id="goPreviewRow" hidden="">
+        <button class="btn btn-primary" id="btnGoPreview">Önizlemeye geç →</button>
+      </div>
+    </section>
+
+    <!-- ================= Düzenle: Önizleme ================= -->
+    <section id="page-edit-preview" class="page hidden">
+      <h1 class="page-title">Önizleme</h1>
+      <p class="page-subtitle">Taşınacak dosyaları gözden geçirin, istemediklerinizin işaretini kaldırın.</p>
+
+      <div class="search-box">
+        <span class="search-ico"></span>
+        <input type="text" id="previewSearch" placeholder="Dosya adına göre ara…" />
+      </div>
+
+      <div id="previewGroups"></div>
+      <div id="previewSkipCard" class="skip-card hidden"></div>
+
+      <div class="row spread" style="margin-top:18px">
+        <button class="btn" id="btnBackToScan">← Geri</button>
+        <button class="btn btn-primary" id="btnMove">Taşı</button>
+      </div>
+    </section>
+
+    <!-- ================= Düzenle: Sonuç ================= -->
+    <section id="page-edit-result" class="page hidden">
+      <h1 class="page-title">Sonuç</h1>
+
+      <div id="resultMoving">
+        <div class="result-hero">
+          <span class="icon-square"></span>
+          <div><h2>Taşınıyor…</h2><div class="muted" id="resultCurrentFile"></div></div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="resultProgressFill"></div></div>
+        <div class="muted" id="resultProgressText"></div>
+      </div>
+
+      <div id="resultDone" class="hidden">
+        <div class="result-hero">
+          <span class="icon-square"></span>
+          <div><h2 id="resultHeadline">Taşıma tamamlandı</h2><div class="muted" id="resultSub"></div></div>
+        </div>
+        <div id="resultRenamed"></div>
+        <div class="row gap-8" style="margin-top:18px">
+          <button class="btn" id="btnUndoResult">Geri al</button>
+          <button class="btn" id="btnBackToEdit">Düzenle'ye dön</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Kategoriler ================= -->
+    <section id="page-categories" class="page hidden">
+      <h1 class="page-title">Kategoriler</h1>
+      <p class="page-subtitle">Hangi uzantının hangi klasöre gideceğini düzenleyin.</p>
+
+      <div class="row gap-8" style="margin-bottom:14px">
+        <button class="btn btn-primary" id="btnNewCategory">+ Yeni kategori</button>
+        <button class="btn" id="btnImportCats">İçe aktar…</button>
+        <button class="btn" id="btnExportCats">Dışa aktar…</button>
+      </div>
+
+      <div class="categories-layout">
+        <div class="categories-list" id="categoriesList"></div>
+        <div class="category-detail" id="categoryDetail">
+          <div class="muted">Soldan bir kategori seçin.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Geçmiş ================= -->
+    <section id="page-history" class="page hidden">
+      <h1 class="page-title">Geçmiş</h1>
+      <p class="page-subtitle">Önceki taşıma işlemlerini görüntüleyin ve geri alın.</p>
+      <div class="card" id="historyList" style="padding:0"></div>
+    </section>
+
+    <!-- ================= Ayarlar ================= -->
+    <section id="page-settings" class="page hidden">
+      <h1 class="page-title">Ayarlar</h1>
+
+      <div class="settings-section">
+        <h3>Genel</h3>
+        <div class="setting-row">
+          <div><div class="label">Windows açılışında otomatik başlat</div></div>
+          <div class="toggle" id="setStartWithWindows"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Açılışta otomatik tara</div></div>
+          <div class="toggle" id="setAutoScan"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Kayıtlı klasör bulunamazsa uyar</div></div>
+          <div class="toggle" id="setWarnMissing"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3>Otomatik İzleme</h3>
+        <div class="setting-row">
+          <div><div class="label">Klasörü sürekli izle ve otomatik taşı</div></div>
+          <div class="toggle" id="setAutoWatch"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Sadece en üst klasörü izle</div></div>
+          <div class="toggle" id="setWatchTopLevel"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Taşımadan önce bekleme süresi</div></div>
+          <select id="setWatchDelay">
+            <option value="5">5 sn</option>
+            <option value="10">10 sn</option>
+            <option value="30">30 sn</option>
+            <option value="60">60 sn</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Otomatik taşıma sonrası bildirim göster</div></div>
+          <div class="toggle" id="setNotify"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3>Tarama Filtreleri</h3>
+        <div class="setting-row">
+          <div><div class="label">Gizli/sistem dosyalarını atla</div></div>
+          <div class="toggle" id="setSkipHidden"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Yarım indirmeleri atla</div></div>
+          <div class="toggle" id="setSkipHalf"><div class="knob"></div></div>
+        </div>
+        <div class="setting-row">
+          <div><div class="label">Dokunulmayacak uzantılar</div></div>
+        </div>
+        <div id="extraSkipChips" class="row gap-8" style="flex-wrap:wrap"></div>
+        <div class="ext-input-row">
+          <input type="text" id="extraSkipInput" placeholder=".örnek" />
+          <button class="btn" id="btnAddExtraSkip">Ekle</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3>Geçmiş</h3>
+        <div class="setting-row">
+          <div><div class="label">Geri alınabilir son işlem sayısı</div></div>
+          <select id="setHistoryLimit">
+            <option value="5">5</option>
+            <option value="10">10</option>
+            <option value="20">20</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3>Günlük</h3>
+        <button class="btn" id="btnOpenLog">Günlük dosyasını aç</button>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Klasör bulunamadı diyaloğu -->
+<div id="folderMissingOverlay" class="overlay hidden">
+  <div class="dialog">
+    <h3>Klasör bulunamadı</h3>
+    <p id="folderMissingText">Kayıtlı klasör artık mevcut değil.</p>
+    <div class="actions">
+      <button class="btn" id="btnFolderMissingChoose">Başka klasör seç</button>
+      <button class="btn btn-primary" id="btnFolderMissingOk">Tamam</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="js/icons.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

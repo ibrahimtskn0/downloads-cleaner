@@ -68,6 +68,16 @@ func readCategories(path string) (Categories, error) {
 	return mergeCategories(defaultCategories, override), nil
 }
 
+// saveCategoriesFile: Categories'i verilen yola JSON olarak yazar (Kategoriler
+// sayfasındaki değişiklikleri kalıcı hale getirmek için).
+func saveCategoriesFile(path string, cats Categories) error {
+	b, err := json.MarshalIndent(cats, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0644)
+}
+
 // mergeCategories: base üzerine override'ı uygulayarak yeni bir Categories
 // döndürür. base değiştirilmez (kopyalanır).
 func mergeCategories(base, override Categories) Categories {
