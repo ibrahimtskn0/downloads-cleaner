@@ -33,7 +33,13 @@ type guiState struct {
 	root string
 	plan []*PlanItem
 
-	watcher *Watcher
+	watcher   *Watcher
+	watchRoot string
+
+	trayMenu       *fyne.Menu
+	trayStatusItem *fyne.MenuItem
+	trayPauseItem  *fyne.MenuItem
+	trayUndoItem   *fyne.MenuItem
 
 	logBuf    []string
 	logger    *log.Logger
@@ -94,7 +100,7 @@ func startGUI() {
 	content := gs.buildMainContent()
 	w.SetContent(content)
 
-	setupTray(a, w)
+	trayEnabled := setupTray(gs)
 
 	// Varsayılan klasör ayarlanmışsa doldur; bulunamıyorsa kullanıcıyı
 	// engelleyen bir diyalog değil, sessiz bir uyarı göster.
@@ -110,10 +116,15 @@ func startGUI() {
 		gs.startWatching()
 	}
 
-	w.SetCloseIntercept(func() {
-		gs.shutdown()
-		w.Close()
-	})
+	if !trayEnabled {
+		// Sistem tepsisi yoksa (ör. desteklenmeyen platform), pencere
+		// kapatma düğmesi uygulamayı tamamen kapatır; tepsi varsa bu işi
+		// zaten setupTray kendi içinde (gizleyerek) hallediyor.
+		w.SetCloseIntercept(func() {
+			gs.shutdown()
+			w.Close()
+		})
+	}
 
 	w.ShowAndRun()
 	gs.shutdown()
@@ -311,10 +322,10 @@ func (gs *guiState) onRun() {
 		return
 	}
 
-	var toMove []*PlanItem
+	var toMove []PlanItem
 	for _, item := range gs.plan {
 		if item.Include {
-			toMove = append(toMove, item)
+			toMove = append(toMove, *item)
 		}
 	}
 	if len(toMove) == 0 {
@@ -328,28 +339,7 @@ func (gs *guiState) onRun() {
 	gs.btnPreview.Disable()
 
 	go func() {
-		batch := HistoryBatch{Time: time.Now(), Root: root}
-		moved, errs := 0, 0
-
-		for _, item := range toMove {
-			srcPath := filepath.Join(root, item.RelPath)
-			finalPath, merr := moveFile(root, *item)
-			if merr != nil {
-				errs++
-				onUI(func() { gs.appendLog("[ERROR] " + item.RelPath + " taşınamadı: " + merr.Error()) })
-				continue
-			}
-			moved++
-			batch.Entries = append(batch.Entries, HistoryEntry{Source: srcPath, Dest: finalPath})
-			rel := item.RelPath
-			onUI(func() { gs.appendLog("[MOVED] " + rel + " -> " + finalPath) })
-		}
-
-		if len(batch.Entries) > 0 {
-			if herr := appendHistoryBatch(batch); herr != nil {
-				onUI(func() { gs.appendLog("[UYARI] Geçmiş kaydedilemedi: " + herr.Error()) })
-			}
-		}
+		moved, errs := gs.moveAndRecord(root, toMove)
 
 		onUI(func() {
 			gs.status.SetText(fmt.Sprintf("İşlem tamamlandı. %d taşındı, %d hata.", moved, errs))
@@ -360,6 +350,83 @@ func (gs *guiState) onRun() {
 			if moved > 0 {
 				gs.btnUndo.Enable()
 			}
+			gs.refreshTrayStatus()
+		})
+	}()
+}
+
+// moveAndRecord: verilen plandaki dosyaları taşır, her adımı loglar ve
+// taşınanları tek bir HistoryBatch olarak geçmişe kaydeder. onRun ve
+// scanNow (tepsi menüsü "Şimdi tara") arasında paylaşılan ortak taşıma
+// mantığıdır; bir arka plan goroutine'i içinden çağrılmalıdır.
+func (gs *guiState) moveAndRecord(root string, plan []PlanItem) (moved, errs int) {
+	batch := HistoryBatch{Time: time.Now(), Root: root}
+
+	for _, item := range plan {
+		srcPath := filepath.Join(root, item.RelPath)
+		finalPath, merr := moveFile(root, item)
+		if merr != nil {
+			errs++
+			rel, errText := item.RelPath, merr.Error()
+			onUI(func() { gs.appendLog("[ERROR] " + rel + " taşınamadı: " + errText) })
+			continue
+		}
+		moved++
+		batch.Entries = append(batch.Entries, HistoryEntry{Source: srcPath, Dest: finalPath})
+		rel := item.RelPath
+		onUI(func() { gs.appendLog("[MOVED] " + rel + " -> " + finalPath) })
+	}
+
+	if len(batch.Entries) > 0 {
+		if herr := appendHistoryBatch(batch); herr != nil {
+			onUI(func() { gs.appendLog("[UYARI] Geçmiş kaydedilemedi: " + herr.Error()) })
+		}
+	}
+
+	return moved, errs
+}
+
+// scanNow: tepsi menüsündeki "Şimdi tara" seçeneğiyle, izlenen (veya arayüzde
+// seçili) klasörü beklemeden hemen tarar ve eşleşen tüm dosyaları taşır.
+func (gs *guiState) scanNow() {
+	target := gs.watchRoot
+	if target == "" {
+		target = gs.dirEntry.Text
+	}
+	resolved, err := resolveDownloadsDir(target)
+	if err != nil {
+		gs.appendLog("[HATA] Şimdi tara: " + err.Error())
+		return
+	}
+
+	managed := makeManagedSet(gs.cats)
+	extraSkip := gs.settings.extraSkipSet()
+	includeSub := gs.settings.IncludeSubdirs
+	preserve := gs.settings.PreserveStructure
+	if gs.chkSub != nil {
+		includeSub = gs.chkSub.Checked
+	}
+	if gs.chkPreserve != nil {
+		preserve = gs.chkPreserve.Checked
+	}
+
+	gs.appendLog("[İZLEME] Şimdi tara başlatıldı: " + resolved)
+
+	go func() {
+		plan, perr := buildPlan(resolved, includeSub, preserve, gs.cats, managed, extraSkip)
+		if perr != nil {
+			onUI(func() { gs.appendLog("[HATA] Şimdi tara: " + perr.Error()) })
+			return
+		}
+
+		moved, errs := gs.moveAndRecord(resolved, plan)
+
+		onUI(func() {
+			gs.appendLog(fmt.Sprintf("[İZLEME] Şimdi tara tamamlandı: %d taşındı, %d hata.", moved, errs))
+			if moved > 0 {
+				gs.btnUndo.Enable()
+			}
+			gs.refreshTrayStatus()
 		})
 	}()
 }
@@ -377,6 +444,7 @@ func (gs *guiState) onUndo() {
 	}
 	gs.btnUndo.Disable()
 	gs.status.SetText(fmt.Sprintf("%d dosya geri alındı, %d dosya geri alınamadı.", undone, len(failed)))
+	gs.refreshTrayStatus()
 }
 
 func (gs *guiState) startWatching() {
@@ -394,7 +462,9 @@ func (gs *guiState) startWatching() {
 		return
 	}
 	gs.watcher = watcher
+	gs.watchRoot = resolved
 	gs.watchStatus.SetText("İzleniyor: " + resolved)
+	gs.refreshTrayStatus()
 }
 
 func (gs *guiState) stopWatching() {
@@ -403,7 +473,9 @@ func (gs *guiState) stopWatching() {
 	}
 	gs.watcher.Stop()
 	gs.watcher = nil
+	gs.watchRoot = ""
 	gs.watchStatus.SetText("")
+	gs.refreshTrayStatus()
 }
 
 // onUI: verilen fonksiyonu Fyne'ın ana (UI) iş parçacığında çalıştırır.

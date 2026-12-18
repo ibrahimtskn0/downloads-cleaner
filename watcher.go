@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -11,7 +13,26 @@ import (
 // Watcher: bir klasörü izleyip yeni/değişen dosyaları belirli bir
 // bekleme süresinden sonra otomatik olarak organize eden yapı.
 type Watcher struct {
-	stop chan struct{}
+	stop     chan struct{}
+	stopOnce sync.Once
+	paused   atomic.Bool
+}
+
+// SetPaused: true verilirse, izleme açık kalır (olaylar hâlâ görülür) ama
+// yeni dosyalar otomatik taşınmaz; false verilirse taşımaya devam eder.
+func (w *Watcher) SetPaused(paused bool) {
+	if w == nil {
+		return
+	}
+	w.paused.Store(paused)
+}
+
+// Paused: izlemenin şu an duraklatılmış olup olmadığını döner.
+func (w *Watcher) Paused() bool {
+	if w == nil {
+		return false
+	}
+	return w.paused.Load()
 }
 
 // startWatcher: root klasörünü izlemeye başlar. Yeni bir dosya oluştuğunda
@@ -29,7 +50,8 @@ func startWatcher(root string, cats Categories, extraSkip map[string]bool, prese
 		return nil, err
 	}
 
-	stop := make(chan struct{})
+	w := &Watcher{stop: make(chan struct{})}
+	stop := w.stop
 	pending := make(map[string]bool)
 	pendingCh := make(chan string, 64)
 
@@ -77,6 +99,9 @@ func startWatcher(root string, cats Categories, extraSkip map[string]bool, prese
 				return
 			case path := <-pendingCh:
 				delete(pending, path)
+				if w.Paused() {
+					continue
+				}
 				name := filepath.Base(path)
 				if shouldSkip(path, name, extraSkip) {
 					continue
@@ -114,13 +139,14 @@ func startWatcher(root string, cats Categories, extraSkip map[string]bool, prese
 		}
 	}()
 
-	return &Watcher{stop: stop}, nil
+	return w, nil
 }
 
-// Stop: izlemeyi durdurur.
+// Stop: izlemeyi durdurur. Birden fazla çağrılması güvenlidir (ör. hem
+// pencere kapatılırken hem de tepsi menüsünden "Çıkış" seçilirken).
 func (w *Watcher) Stop() {
 	if w == nil {
 		return
 	}
-	close(w.stop)
+	w.stopOnce.Do(func() { close(w.stop) })
 }
