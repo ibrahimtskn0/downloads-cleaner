@@ -59,7 +59,7 @@ func main() {
 
 	managed := makeManagedSet(cats)
 
-	plan, err := buildPlan(root, *includeSubdirs, *preserveStructure, cats, managed, nil)
+	plan, err := buildPlan(root, *includeSubdirs, *preserveStructure, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
 	if err != nil {
 		logger.Printf("[ERROR] Dosyalar toplanamadı: %v\n", err)
 		os.Exit(1)

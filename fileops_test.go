@@ -114,16 +114,21 @@ func TestShouldSkip(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if !shouldSkip(path, "indiriliyor.crdownload", nil) {
+	defaultOpts := skipOptions{SkipHalfDownloads: true, SkipHidden: true}
+
+	if !shouldSkip(path, "indiriliyor.crdownload", defaultOpts) {
 		t.Fatal("yarım indirme uzantısı atlanmalı")
+	}
+	if shouldSkip(path, "indiriliyor.crdownload", skipOptions{SkipHalfDownloads: false, SkipHidden: true}) {
+		t.Fatal("'yarım indirmeleri atla' kapalıyken .crdownload atlanmamalı")
 	}
 
 	full := filepath.Join(dir, "tam.jpg")
-	if shouldSkip(full, "tam.jpg", nil) {
+	if shouldSkip(full, "tam.jpg", defaultOpts) {
 		t.Fatal("normal dosya atlanmamalı")
 	}
 
-	if !shouldSkip(filepath.Join(dir, "gizli.custom"), "gizli.custom", map[string]bool{".custom": true}) {
+	if !shouldSkip(filepath.Join(dir, "gizli.custom"), "gizli.custom", skipOptions{ExtraSkip: map[string]bool{".custom": true}}) {
 		t.Fatal("ayarlardan eklenen ek uzantı atlanmalı")
 	}
 }
@@ -141,7 +146,7 @@ func TestBuildPlanFlatVsPreserveStructure(t *testing.T) {
 	cats := Categories{".jpg": "Images"}
 	managed := makeManagedSet(cats)
 
-	flatPlan, err := buildPlan(root, true, false, cats, managed, nil)
+	flatPlan, err := buildPlan(root, true, false, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +158,7 @@ func TestBuildPlanFlatVsPreserveStructure(t *testing.T) {
 		t.Fatalf("düz mod hedefi beklenen %q, alınan %q", wantFlat, flatPlan[0].DestPath)
 	}
 
-	structuredPlan, err := buildPlan(root, true, true, cats, managed, nil)
+	structuredPlan, err := buildPlan(root, true, true, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}

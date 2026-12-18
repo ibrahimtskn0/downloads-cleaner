@@ -22,22 +22,34 @@ func extLower(name string) string {
 	return strings.ToLower(filepath.Ext(name))
 }
 
+// skipOptions: shouldSkip'in hangi kuralları uygulayacağını belirler.
+// ExtraSkip (Ayarlar'daki "Hiç dokunulmayacak uzantılar" listesi) her zaman
+// uygulanır; SkipHalfDownloads ve SkipHidden ise Düzenle sayfasındaki ilgili
+// onay kutularıyla açılıp kapatılabilir.
+type skipOptions struct {
+	ExtraSkip         map[string]bool
+	SkipHalfDownloads bool
+	SkipHidden        bool
+}
+
 // shouldSkip: bir dosyanın taşınmaması gerekip gerekmediğine karar verir.
-// extra, kullanıcının ayarlardan eklediği ek "dokunulmayacak" uzantılardır.
-func shouldSkip(path, name string, extra map[string]bool) bool {
+func shouldSkip(path, name string, opts skipOptions) bool {
 	ext := extLower(name)
-	if skipExts[ext] {
+	if opts.SkipHalfDownloads && skipExts[ext] {
 		return true
 	}
-	if extra != nil && extra[ext] {
+	if opts.ExtraSkip != nil && opts.ExtraSkip[ext] {
 		return true
 	}
 	lower := strings.ToLower(name)
 	if lower == "desktop.ini" || lower == "thumbs.db" {
 		return true
 	}
-	// Gizli/sistem dosyaları (Windows'ta FILE_ATTRIBUTE_HIDDEN/SYSTEM) atlanır.
-	return isHiddenOrSystem(path)
+	// Gizli/sistem dosyaları (Windows'ta FILE_ATTRIBUTE_HIDDEN/SYSTEM).
+	if opts.SkipHidden && isHiddenOrSystem(path) {
+		return true
+	}
+	return false
 }
 
 // resolveDownloadsDir: kullanıcının girdiği yolu normalize eder.
@@ -79,6 +91,7 @@ type PlanItem struct {
 	Category string // hedef kategori klasörü (örn. "Images")
 	DestPath string // önizlemede gösterilen tam hedef yol (gerçek taşımada çakışma varsa isim değişebilir)
 	Include  bool   // kullanıcı bu dosyayı hariç tuttu mu (false ise taşınmaz)
+	Size     int64  // dosya boyutu (bayt); "166 dosya · 3,1 GB" gibi özetler için
 }
 
 // buildPlan: kaynak klasörü tarar ve taşınacak dosyaların planını çıkarır.
@@ -86,8 +99,8 @@ type PlanItem struct {
 // preserveStructure: true ise dosya, kategori klasörü ALTINDA kendi alt
 // klasör yapısını korur (örn. "eski/foto.jpg" -> "Images/eski/foto.jpg").
 // false ise tüm dosyalar düz biçimde kategori klasörünün köküne taşınır.
-func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categories, manageDirs map[string]bool, extraSkip map[string]bool) ([]PlanItem, error) {
-	rels, err := collectFiles(root, includeSubdirs, manageDirs, extraSkip)
+func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categories, manageDirs map[string]bool, skip skipOptions) ([]PlanItem, error) {
+	rels, err := collectFiles(root, includeSubdirs, manageDirs, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -104,11 +117,17 @@ func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categor
 			destRel = filepath.Join(category, base)
 		}
 
+		var size int64
+		if info, statErr := os.Stat(filepath.Join(root, rel)); statErr == nil {
+			size = info.Size()
+		}
+
 		plan = append(plan, PlanItem{
 			RelPath:  rel,
 			Category: category,
 			DestPath: filepath.Join(root, destRel),
 			Include:  true,
+			Size:     size,
 		})
 	}
 	return plan, nil
@@ -117,7 +136,7 @@ func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categor
 // collectFiles: kaynak klasördeki (ve isteğe bağlı alt klasörlerdeki)
 // taşınabilir dosyaların köke göre göreli yollarını döndürür. Zaten
 // kategori klasörü olan alt klasörlerin içine inmez (manageDirs).
-func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, extraSkip map[string]bool) ([]string, error) {
+func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, skip skipOptions) ([]string, error) {
 	var files []string
 
 	if !includeSubdirs {
@@ -126,7 +145,7 @@ func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, 
 			return nil, err
 		}
 		for _, e := range entries {
-			if !e.IsDir() && !shouldSkip(filepath.Join(root, e.Name()), e.Name(), extraSkip) {
+			if !e.IsDir() && !shouldSkip(filepath.Join(root, e.Name()), e.Name(), skip) {
 				files = append(files, e.Name())
 			}
 		}
@@ -154,7 +173,7 @@ func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, 
 			return nil
 		}
 
-		if shouldSkip(filepath.Join(root, rel), d.Name(), extraSkip) {
+		if shouldSkip(filepath.Join(root, rel), d.Name(), skip) {
 			return nil
 		}
 		files = append(files, rel)

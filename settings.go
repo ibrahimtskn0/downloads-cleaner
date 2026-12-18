@@ -17,6 +17,8 @@ type Settings struct {
 	AutoWatch         bool     `json:"autoWatch"`         // klasörü sürekli izleyip yeni dosyaları otomatik taşı
 	PreserveStructure bool     `json:"preserveStructure"` // alt klasör yapısını koru
 	IncludeSubdirs    bool     `json:"includeSubdirs"`
+	SkipHidden        bool     `json:"skipHidden"`        // gizli/sistem dosyalarını atla
+	SkipHalfDownloads bool     `json:"skipHalfDownloads"` // .crdownload/.part gibi yarım indirmeleri atla
 
 	// Aşağıdakiler Ayarlar sayfasının yeni tasarımı için eklendi.
 	NotifyOnMove        bool `json:"notifyOnMove"`        // otomatik taşıma sonrası sistem bildirimi göster
@@ -34,6 +36,8 @@ var historyLimitOptions = []int{5, 10, 20}
 func defaultSettings() Settings {
 	return Settings{
 		Theme:               "system",
+		SkipHidden:          true,
+		SkipHalfDownloads:   true,
 		WatchDelaySeconds:   10,
 		WatchTopLevelOnly:   true,
 		WarnIfFolderMissing: true,
@@ -96,6 +100,17 @@ func saveSettings(s Settings) error {
 		return err
 	}
 	return os.WriteFile(path, b, 0644)
+}
+
+// skipOptions: ayarlardaki "Gizli dosyaları atla" / "Yarım indirmeleri
+// atla" tercihlerini ve ek uzantı listesini shouldSkip/buildPlan'ın
+// beklediği skipOptions'a çevirir.
+func (s Settings) skipOptions() skipOptions {
+	return skipOptions{
+		ExtraSkip:         s.extraSkipSet(),
+		SkipHalfDownloads: s.SkipHalfDownloads,
+		SkipHidden:        s.SkipHidden,
+	}
 }
 
 // extraSkipSet: ayarlardaki ek uzantı listesini shouldSkip'in beklediği
