@@ -170,6 +170,38 @@ func categoryIcon(name string) fyne.Resource {
 	return theme.NewColoredResource(s.icon, s.colorName)
 }
 
+// colorPickerPresets: Kategoriler sayfasındaki 7 renk noktasının açık/koyu
+// karşılıkları (mevcut 7 yerleşik kategorinin renkleriyle aynı palet).
+var colorPickerPresets = []struct{ Light, Dark string }{
+	{"#9B5CF6", "#B084FA"},
+	{"#E5484D", "#F06A6E"},
+	{"#E5489B", "#F06AB0"},
+	{"#3E7BF0", "#6497F5"},
+	{"#EA7A1A", "#F4974A"},
+	{"#12A57A", "#30C495"},
+	{"#8792A6", "#9AA4B6"},
+}
+
+// setCategoryColor: bir kategorinin rengini değiştirir. Var olan bir
+// kategoriyse kendi tema-rengi "yuvasını" (colorName) korur; yeni/özel bir
+// kategoriyse her zaman "Others" ile aynı yuvayı paylaşır — Fyne'ın
+// theme.NewColoredResource mekanizması bir ThemeColorName'i tek bir renge
+// eşleyebildiğinden, 7 sabit yuvanın ötesine taşmak (iki farklı kategori
+// aynı yuvayı "sahiplenirse") ikonların birbirine karışmasına yol açar.
+// NOT: bu değişiklik yalnızca bu oturum için bellekte tutulur, kalıcı
+// değildir (bkz. oturum sonu raporu).
+func setCategoryColor(folder, lightHex, darkHex string) {
+	categoryStylesOnce.Do(initCategoryStyles)
+	s, ok := categoryStylesMap[folder]
+	if !ok {
+		others := categoryStylesMap[OthersFolder]
+		s = categoryStyle{icon: others.icon, colorName: colorNameCatOthers}
+	}
+	s.lightHex = lightHex
+	s.darkHex = darkHex
+	categoryStylesMap[folder] = s
+}
+
 // skippedIcon: "Atlanacak" kartının (yarım indirme/gizli dosya) renklendirilmiş ikonu.
 func skippedIcon() fyne.Resource {
 	return theme.NewColoredResource(skippedStyle().icon, skippedStyle().colorName)
@@ -199,6 +231,22 @@ func categorySolid(name string, dark bool) color.Color {
 		return hex(s.darkHex)
 	}
 	return hex(s.lightHex)
+}
+
+// successTintColor / warningTintColor: Sonuç ve "Klasör bulunamadı" gibi
+// sayfalardaki ikon karelerinin soluk (tint) zemin rengi.
+func successTintColor(dark bool) color.Color {
+	if dark {
+		return darkPalette.successTint
+	}
+	return lightPalette.successTint
+}
+
+func warningTintColor(dark bool) color.Color {
+	if dark {
+		return darkPalette.warningTint
+	}
+	return lightPalette.warningTint
 }
 
 // appTheme: onaylanan tasarımın renk paletini uygulayan özel Fyne teması.

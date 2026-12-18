@@ -281,11 +281,102 @@ func newChip(label string, bg, fg color.Color, onRemove func()) fyne.CanvasObjec
 	text.TextStyle = fyne.TextStyle{Monospace: true}
 	text.TextSize = 13
 
-	remove := widget.NewButton("×", onRemove)
-	remove.Importance = widget.LowImportance
-
-	row := container.NewHBox(text, remove)
+	row := container.NewHBox(text)
+	if onRemove != nil {
+		remove := widget.NewButton("×", onRemove)
+		remove.Importance = widget.LowImportance
+		row.Add(remove)
+	}
 	return container.NewStack(rect, pad(5, 5, 10, 6, row))
+}
+
+// ---------------------------------------------------------------------
+// tappableArea: herhangi bir CanvasObject'i (düz container/canvas
+// bileşimiyle çizilmiş bir satırı) tıklanabilir yapan ince sarmalayıcı.
+// Görseli sıradan container'larla oluşturup sadece tıklama davranışını
+// burada eklemek, her satır için özel bir WidgetRenderer yazmaktan çok
+// daha az hataya açık.
+// ---------------------------------------------------------------------
+
+type tappableArea struct {
+	widget.BaseWidget
+	content fyne.CanvasObject
+	onTap   func()
+}
+
+func newTappableArea(content fyne.CanvasObject, onTap func()) *tappableArea {
+	t := &tappableArea{content: content, onTap: onTap}
+	t.ExtendBaseWidget(t)
+	return t
+}
+
+func (t *tappableArea) Tapped(_ *fyne.PointEvent) {
+	if t.onTap != nil {
+		t.onTap()
+	}
+}
+
+func (t *tappableArea) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(t.content)
+}
+
+// navRow: sol menüdeki veya bir liste kartındaki (ör. Kategoriler sayfasının
+// sol listesi) tek bir satırın görselini oluşturur: solda isteğe bağlı ikon
+// ve etiket, sağda isteğe bağlı soluk bir "trailing" metin (ör. "11 uzantı").
+// Seçiliyken arka plan primaryTint, yazı kalın ve birincil renk olur.
+func navRow(icon fyne.Resource, label, trailing string, selected bool, height float32) fyne.CanvasObject {
+	bg := canvas.NewRectangle(color.Transparent)
+	bg.CornerRadius = 8
+	bg.SetMinSize(fyne.NewSize(1, height))
+	if selected {
+		bg.FillColor = themeColor(theme.ColorNameHover)
+	}
+
+	left := container.NewHBox()
+	if icon != nil {
+		img := canvas.NewImageFromResource(icon)
+		img.FillMode = canvas.ImageFillContain
+		img.SetMinSize(fyne.NewSize(18, 18))
+		left.Add(img)
+	}
+	txt := canvas.NewText(label, themeColor(theme.ColorNameForeground))
+	txt.TextStyle = fyne.TextStyle{Bold: selected}
+	txt.TextSize = 14
+	if selected {
+		txt.Color = themeColor(theme.ColorNamePrimary)
+	}
+	left.Add(txt)
+
+	var row fyne.CanvasObject = left
+	if trailing != "" {
+		tr := canvas.NewText(trailing, themeColor(theme.ColorNamePlaceHolder))
+		tr.TextSize = 12
+		row = container.NewBorder(nil, nil, left, tr)
+	}
+
+	return container.NewStack(bg, pad(0, 0, 12, 12, container.New(&vCenterLayout{}, row)))
+}
+
+// vCenterLayout: tek bir alt objeyi, kapsayıcının yüksekliği içinde dikey
+// olarak ortalayan, genişliği olduğu gibi bırakan basit bir yerleşim.
+// navRow'daki satırların, bg dikdörtgeninin zorladığı sabit yüksekliğin
+// tam ortasında görünmesi için kullanılır.
+type vCenterLayout struct{}
+
+func (l *vCenterLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var size fyne.Size
+	for _, o := range objects {
+		size = size.Max(o.MinSize())
+	}
+	return size
+}
+
+func (l *vCenterLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		h := o.MinSize().Height
+		o.Resize(fyne.NewSize(size.Width, h))
+		o.Move(fyne.NewPos(0, (size.Height-h)/2))
+	}
 }
 
 // sectionTitle: sayfa başlığı (24px kalın) ve altında soluk açıklama.
