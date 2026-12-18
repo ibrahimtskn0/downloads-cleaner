@@ -67,19 +67,17 @@ func (gs *guiState) buildAutomationCard() fyne.CanvasObject {
 	for i, s := range watchDelayOptions {
 		delayOptions[i] = watchDelayLabel(s)
 	}
-	delaySelect := widget.NewSelect(delayOptions, func(s string) {
+	delaySelect := newSelect(delayOptions, watchDelayLabel(gs.settings.WatchDelaySeconds), func(s string) {
 		gs.settings.WatchDelaySeconds = parseWatchDelayLabel(s)
 		gs.applySettingsChange()
 	})
-	delaySelect.SetSelected(watchDelayLabel(gs.settings.WatchDelaySeconds))
 
-	notifyCheck := widget.NewCheck("Taşıyınca bildirim göster", func(v bool) {
+	notifyCheck := newCheck("Taşıyınca bildirim göster", gs.settings.NotifyOnMove, func(v bool) {
 		gs.settings.NotifyOnMove = v
 		gs.applySettingsChange()
 	})
-	notifyCheck.SetChecked(gs.settings.NotifyOnMove)
 
-	topLevelCheck := widget.NewCheck("Sadece en üst klasörü izle", func(v bool) {
+	topLevelCheck := newCheck("Sadece en üst klasörü izle", gs.settings.WatchTopLevelOnly, func(v bool) {
 		gs.settings.WatchTopLevelOnly = v
 		if gs.watcher != nil {
 			gs.stopWatching()
@@ -87,7 +85,6 @@ func (gs *guiState) buildAutomationCard() fyne.CanvasObject {
 		}
 		gs.applySettingsChange()
 	})
-	topLevelCheck.SetChecked(gs.settings.WatchTopLevelOnly)
 
 	indented := pad(0, 0, 10, 0, container.NewVBox(
 		container.NewBorder(nil, nil, newMutedText("Dosyayı taşımadan önce bekle", 13), delaySelect),
@@ -141,29 +138,25 @@ func (gs *guiState) buildScanSettingsCard() fyne.CanvasObject {
 	})
 	pathRow := container.NewBorder(nil, nil, newMutedText("İzlenen ve varsayılan klasör", 12), changeBtn, newMonoText(gs.settings.DefaultDir, 13))
 
-	autoScanCheck := widget.NewCheck("Açılışta otomatik tara", func(v bool) {
+	autoScanCheck := newCheck("Açılışta otomatik tara", gs.settings.AutoScanOnStartup, func(v bool) {
 		gs.settings.AutoScanOnStartup = v
 		gs.applySettingsChange()
 	})
-	autoScanCheck.SetChecked(gs.settings.AutoScanOnStartup)
 
-	subdirsCheck := widget.NewCheck("Alt klasörleri de tara", func(v bool) {
+	subdirsCheck := newCheck("Alt klasörleri de tara", gs.settings.IncludeSubdirs, func(v bool) {
 		gs.settings.IncludeSubdirs = v
 		gs.applySettingsChange()
 	})
-	subdirsCheck.SetChecked(gs.settings.IncludeSubdirs)
 
-	hiddenCheck := widget.NewCheck("Gizli dosyaları atla", func(v bool) {
+	hiddenCheck := newCheck("Gizli dosyaları atla", gs.settings.SkipHidden, func(v bool) {
 		gs.settings.SkipHidden = v
 		gs.applySettingsChange()
 	})
-	hiddenCheck.SetChecked(gs.settings.SkipHidden)
 
-	warnCheck := widget.NewCheck("Klasör bulunamazsa uyar", func(v bool) {
+	warnCheck := newCheck("Klasör bulunamazsa uyar", gs.settings.WarnIfFolderMissing, func(v bool) {
 		gs.settings.WarnIfFolderMissing = v
 		gs.applySettingsChange()
 	})
-	warnCheck.SetChecked(gs.settings.WarnIfFolderMissing)
 
 	extraChips := container.NewHBox()
 	for _, ext := range gs.settings.ExtraSkipExts {
@@ -203,7 +196,7 @@ func (gs *guiState) buildHistorySettingsCard() fyne.CanvasObject {
 	for i, n := range historyLimitOptions {
 		limitOptions[i] = strconv.Itoa(n)
 	}
-	limitSelect := widget.NewSelect(limitOptions, func(s string) {
+	limitSelect := newSelect(limitOptions, strconv.Itoa(gs.settings.MaxHistoryBatches), func(s string) {
 		n, err := strconv.Atoi(s)
 		if err != nil {
 			return
@@ -212,7 +205,6 @@ func (gs *guiState) buildHistorySettingsCard() fyne.CanvasObject {
 		maxHistoryBatches = n
 		gs.applySettingsChange()
 	})
-	limitSelect.SetSelected(strconv.Itoa(gs.settings.MaxHistoryBatches))
 	limitRow := container.NewBorder(nil, nil, newMutedText("Geri alınabilir son işlem sayısı", 13), limitSelect)
 
 	body := container.NewVBox(newBoldText("Kayıt ve geri alma", 15), logRow, limitRow)

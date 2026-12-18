@@ -125,13 +125,12 @@ func (gs *guiState) buildPreviewGroupHeader(fg filteredGroup) fyne.CanvasObject 
 		}
 	}
 	items := fg.items
-	selectAll := widget.NewCheck("", func(v bool) {
+	selectAll := newCheck("", allChecked, func(v bool) {
 		for _, item := range items {
 			item.Include = v
 		}
 		gs.refreshShell()
 	})
-	selectAll.SetChecked(allChecked)
 
 	sq := iconSquare(categoryIcon(cat), categoryIconTint(cat, dark), 26, 7, 14)
 
@@ -159,11 +158,10 @@ func (gs *guiState) buildPreviewGroupHeader(fg filteredGroup) fyne.CanvasObject 
 
 // buildPreviewFileRow: tek bir dosya satırı (işaret, ad, boyut, hedef).
 func (gs *guiState) buildPreviewFileRow(item *PlanItem) fyne.CanvasObject {
-	chk := widget.NewCheck("", func(v bool) {
+	chk := newCheck("", item.Include, func(v bool) {
 		item.Include = v
 		gs.refreshShell()
 	})
-	chk.SetChecked(item.Include)
 
 	nameColor := themeColor(theme.ColorNameForeground)
 	if !item.Include {

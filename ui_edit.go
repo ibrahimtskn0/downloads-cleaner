@@ -110,29 +110,25 @@ func (gs *guiState) pickFolder() {
 // Her biri doğrudan gs.settings'e yazılıp kaydedilir ve yeniden tarama
 // tetikler.
 func (gs *guiState) buildScanOptionsRow() fyne.CanvasObject {
-	chkSub := widget.NewCheck("Alt klasörleri de tara", func(v bool) {
+	chkSub := newCheck("Alt klasörleri de tara", gs.settings.IncludeSubdirs, func(v bool) {
 		gs.settings.IncludeSubdirs = v
 		gs.saveSettingsAndRescan()
 	})
-	chkSub.SetChecked(gs.settings.IncludeSubdirs)
 
-	chkHidden := widget.NewCheck("Gizli dosyaları atla", func(v bool) {
+	chkHidden := newCheck("Gizli dosyaları atla", gs.settings.SkipHidden, func(v bool) {
 		gs.settings.SkipHidden = v
 		gs.saveSettingsAndRescan()
 	})
-	chkHidden.SetChecked(gs.settings.SkipHidden)
 
-	chkHalf := widget.NewCheck("Yarım indirmeleri atla (.crdownload, .part)", func(v bool) {
+	chkHalf := newCheck("Yarım indirmeleri atla (.crdownload, .part)", gs.settings.SkipHalfDownloads, func(v bool) {
 		gs.settings.SkipHalfDownloads = v
 		gs.saveSettingsAndRescan()
 	})
-	chkHalf.SetChecked(gs.settings.SkipHalfDownloads)
 
-	chkPreserve := widget.NewCheck("Alt klasör yapısını koru", func(v bool) {
+	chkPreserve := newCheck("Alt klasör yapısını koru", gs.settings.PreserveStructure, func(v bool) {
 		gs.settings.PreserveStructure = v
 		gs.saveSettingsAndRescan()
 	})
-	chkPreserve.SetChecked(gs.settings.PreserveStructure)
 
 	return container.NewHBox(chkSub, chkHidden, chkHalf, chkPreserve)
 }

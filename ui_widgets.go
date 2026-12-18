@@ -379,6 +379,33 @@ func (l *vCenterLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 }
 
+// newCheck: başlangıç durumu verilmiş bir widget.Check oluşturur.
+// widget.Check.SetChecked, kontrolün geçerli (varsayılan false) değeri ile
+// verilen değer farklıysa — biz çağırmasak bile — OnChanged'i hemen
+// çalıştırır. Bu yüzden "NewCheck + SetChecked(true)" deseni, OnChanged
+// ayarları kaydedip gs.refreshShell() çağırıyorsa, pencere hiç açılmadan
+// sonsuz bir yeniden-kurma döngüsüne girer (SetChecked -> OnChanged ->
+// refreshShell -> yeni Check -> SetChecked -> ...). Bunu önlemek için
+// başlangıç değerini SetChecked yerine doğrudan alana atıyoruz; OnChanged
+// yalnızca kullanıcı gerçekten tıkladığında tetiklenir.
+func newCheck(label string, checked bool, onChanged func(bool)) *widget.Check {
+	c := widget.NewCheck(label, nil)
+	c.Checked = checked
+	c.OnChanged = onChanged
+	return c
+}
+
+// newSelect: aynı sorun widget.Select.SetSelected için de geçerli —
+// hatta Check'ten de kötü: eşit olsa bile OnChanged'i her zaman çağırıyor.
+// Burada da başlangıç değerini alana doğrudan atayıp OnChanged'i sonradan
+// bağlıyoruz.
+func newSelect(options []string, selected string, onChanged func(string)) *widget.Select {
+	s := widget.NewSelect(options, nil)
+	s.Selected = selected
+	s.OnChanged = onChanged
+	return s
+}
+
 // sectionTitle: sayfa başlığı (24px kalın) ve altında soluk açıklama.
 func sectionTitle(title, subtitle string) fyne.CanvasObject {
 	t := canvas.NewText(title, themeColor(theme.ColorNameForeground))
