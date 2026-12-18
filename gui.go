@@ -53,6 +53,11 @@ type guiState struct {
 
 // startGUI: uygulamanın masaüstü arayüzünü oluşturur ve çalıştırır.
 func startGUI() {
+	// onUI()'nin "ana goroutine'de miyiz?" ayrımını doğru yapabilmesi için
+	// bu, bir Fyne penceresi açılmadan/başka goroutine başlamadan önce,
+	// en ilk satırda çağrılmalı.
+	markMainGoroutine()
+
 	a := app.NewWithID("com.feas.downloads-cleaner")
 	// Tepsi menüsü varsayılan olarak bir simge ister; simge verilmezse
 	// Fyne'ın "kırık görsel" simgesi (SVG) raster'a çevrilemediği için
@@ -402,16 +407,19 @@ func (gs *guiState) stopWatching() {
 }
 
 // onUI: verilen fonksiyonu Fyne'ın ana (UI) iş parçacığında çalıştırır.
-// Arka plan goroutine'lerinden widget güncellemesi yapmak güvenli
-// olmadığı için her UI güncellemesi bu fonksiyon üzerinden geçer.
+// Zaten ana goroutine'deysek (ör. bir buton geri çağrısından çağrıldıysak)
+// doğrudan çalıştırırız; aksi halde (arka plan goroutine'i) Fyne'ın
+// DoFromGoroutine'i ile ana goroutine'e kuyruklarız. Fyne v2.7'nin kendisi
+// "zaten ana goroutine'deyken DoFromGoroutine çağrıldı" durumunu dahili
+// olarak algılayıp "*** Error in Fyne call thread ***" uyarısı bastığı için
+// bu ayrımı burada, çağrıdan önce yapmak gerekiyor.
 func onUI(f func()) {
+	if isMainGoroutine() {
+		f()
+		return
+	}
 	if a := fyne.CurrentApp(); a != nil {
 		if dr := a.Driver(); dr != nil {
-			type eventThread interface{ IsEventThread() bool }
-			if et, ok := dr.(eventThread); ok && et.IsEventThread() {
-				f()
-				return
-			}
 			dr.DoFromGoroutine(f, true)
 			return
 		}
