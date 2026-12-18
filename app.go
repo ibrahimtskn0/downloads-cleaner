@@ -176,7 +176,6 @@ func defaultCategoriesPath() string {
 // AppState: frontend açılışta ve her önemli değişiklikte bu bütünü okur.
 type AppState struct {
 	Settings   Settings `json:"settings"`
-	Categories []string `json:"categories"` // benzersiz hedef klasör adları (Kategoriler sayfası için)
 	FolderPath string   `json:"folderPath"`
 	LogPath    string   `json:"logPath"`
 }
@@ -184,10 +183,14 @@ type AppState struct {
 func (a *App) GetState() AppState {
 	return AppState{
 		Settings:   a.settings,
-		Categories: a.categoryFolderNames(),
 		FolderPath: a.folderPath,
 		LogPath:    guiLogFilePath(),
 	}
+}
+
+// GetCategories: Kategoriler sayfasının sol listesi.
+func (a *App) GetCategories() []CategoryListItem {
+	return a.categoryList()
 }
 
 func (a *App) GetLog() []string {
@@ -474,13 +477,72 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 // Kategoriler
 // ---------------------------------------------------------------------
 
+// CategoryListItem: Kategoriler sayfasının sol listesindeki tek bir satır.
+type CategoryListItem struct {
+	Folder      string `json:"folder"`
+	DisplayName string `json:"displayName"`
+	ColorIndex  int    `json:"colorIndex"`
+	Count       int    `json:"count"`
+}
+
 // CategoryDetail: Kategoriler sayfasının editör panelinin ihtiyaç duyduğu
 // tüm veri.
 type CategoryDetail struct {
-	Folder     string   `json:"folder"`
-	Extensions []string `json:"extensions"`
-	IsBuiltin  bool     `json:"isBuiltin"`
-	IsOthers   bool     `json:"isOthers"`
+	Folder      string   `json:"folder"`
+	DisplayName string   `json:"displayName"`
+	ColorIndex  int      `json:"colorIndex"`
+	Extensions  []string `json:"extensions"`
+	IsBuiltin   bool     `json:"isBuiltin"`
+	IsOthers    bool     `json:"isOthers"`
+}
+
+// builtinCategoryColorIndex: 7 yerleşik kategorinin colorPickerPresets
+// içindeki varsayılan renk sırası (theme.go'daki eski categoryStyles ile
+// aynı sıra).
+var builtinCategoryColorIndex = map[string]int{
+	"Images":     0,
+	"Videos":     1,
+	"Audio":      2,
+	"Documents":  3,
+	"Archives":   4,
+	"Installers": 5,
+	OthersFolder: 6,
+}
+
+// categoryColorIndex: bir kategorinin etkin renk indeksini döner — önce
+// kullanıcının Ayarlar'dan kalıcı olarak seçtiği renge, yoksa yerleşik
+// kategorilerin kendi rengine, o da yoksa (özel kategori) "Diğer" grisine
+// bakar.
+func (a *App) categoryColorIndex(folder string) int {
+	if idx, ok := a.settings.CategoryColorIndex[folder]; ok {
+		return idx
+	}
+	if idx, ok := builtinCategoryColorIndex[folder]; ok {
+		return idx
+	}
+	return 6
+}
+
+// categoryDisplayNameFor: Ayarlar'da kalıcı olarak kaydedilmiş özel adı,
+// yoksa ui_format.go'daki yerleşik Türkçe adı döner.
+func (a *App) categoryDisplayNameFor(folder string) string {
+	if name, ok := a.settings.CategoryDisplayNames[folder]; ok && name != "" {
+		return name
+	}
+	return categoryDisplayName(folder)
+}
+
+// SetCategoryColor: Kategoriler sayfasındaki renk noktalarından biri
+// seçildiğinde çağrılır; kalıcıdır.
+func (a *App) SetCategoryColor(folder string, colorIndex int) (CategoryDetail, error) {
+	if a.settings.CategoryColorIndex == nil {
+		a.settings.CategoryColorIndex = map[string]int{}
+	}
+	a.settings.CategoryColorIndex[folder] = colorIndex
+	if err := saveSettings(a.settings); err != nil {
+		return a.GetCategoryDetail(folder), err
+	}
+	return a.GetCategoryDetail(folder), nil
 }
 
 func (a *App) categoryFolderNames() []string {
@@ -515,6 +577,26 @@ func (a *App) categoryFolderNames() []string {
 	return out
 }
 
+// categoryList: Kategoriler sayfasının sol listesi için ad/renk/uzantı
+// sayısıyla birlikte tüm kategorileri döner.
+func (a *App) categoryList() []CategoryListItem {
+	names := a.categoryFolderNames()
+	counts := map[string]int{}
+	for _, f := range a.cats {
+		counts[f]++
+	}
+	out := make([]CategoryListItem, len(names))
+	for i, f := range names {
+		out[i] = CategoryListItem{
+			Folder:      f,
+			DisplayName: a.categoryDisplayNameFor(f),
+			ColorIndex:  a.categoryColorIndex(f),
+			Count:       counts[f],
+		}
+	}
+	return out
+}
+
 func (a *App) GetCategoryDetail(folder string) CategoryDetail {
 	var exts []string
 	for ext, f := range a.cats {
@@ -530,10 +612,12 @@ func (a *App) GetCategoryDetail(folder string) CategoryDetail {
 		}
 	}
 	return CategoryDetail{
-		Folder:     folder,
-		Extensions: exts,
-		IsBuiltin:  isBuiltinCategory(folder),
-		IsOthers:   folder == OthersFolder,
+		Folder:      folder,
+		DisplayName: a.categoryDisplayNameFor(folder),
+		ColorIndex:  a.categoryColorIndex(folder),
+		Extensions:  exts,
+		IsBuiltin:   isBuiltinCategory(folder),
+		IsOthers:    folder == OthersFolder,
 	}
 }
 
@@ -546,22 +630,53 @@ func isBuiltinCategory(folder string) bool {
 	}
 }
 
-// RenameCategory: "Hedef klasör adı" alanı — kalıcı olarak categories.json'a
-// yazılır.
-func (a *App) RenameCategory(oldFolder, newFolder string) ([]string, error) {
+// SaveCategoryFields: Kategoriler sayfasındaki "Ad" ve "Hedef klasör adı"
+// alanlarının "Kaydet" düğmesi — ikisini birden kalıcı olarak kaydeder.
+// Hedef klasör adı değişirse, o kategoriye ait tüm uzantılar ve kayıtlı
+// ad/renk de yeni anahtara taşınır.
+func (a *App) SaveCategoryFields(oldFolder, newFolder, displayName string) (CategoryDetail, error) {
+	target := oldFolder
 	newFolder = strings.TrimSpace(newFolder)
-	if newFolder == "" || newFolder == oldFolder || oldFolder == OthersFolder {
-		return a.categoryFolderNames(), nil
-	}
-	for ext, f := range a.cats {
-		if f == oldFolder {
-			a.cats[ext] = newFolder
+	if newFolder != "" && newFolder != oldFolder && oldFolder != OthersFolder {
+		for ext, f := range a.cats {
+			if f == oldFolder {
+				a.cats[ext] = newFolder
+			}
+		}
+		if a.settings.CategoryDisplayNames != nil {
+			if v, ok := a.settings.CategoryDisplayNames[oldFolder]; ok {
+				delete(a.settings.CategoryDisplayNames, oldFolder)
+				if a.settings.CategoryDisplayNames == nil {
+					a.settings.CategoryDisplayNames = map[string]string{}
+				}
+				a.settings.CategoryDisplayNames[newFolder] = v
+			}
+		}
+		if a.settings.CategoryColorIndex != nil {
+			if v, ok := a.settings.CategoryColorIndex[oldFolder]; ok {
+				delete(a.settings.CategoryColorIndex, oldFolder)
+				a.settings.CategoryColorIndex[newFolder] = v
+			}
+		}
+		target = newFolder
+		if err := a.saveCategoriesFile(); err != nil {
+			return a.GetCategoryDetail(target), err
 		}
 	}
-	if err := a.saveCategoriesFile(); err != nil {
-		return a.categoryFolderNames(), err
+
+	name := strings.TrimSpace(displayName)
+	if a.settings.CategoryDisplayNames == nil {
+		a.settings.CategoryDisplayNames = map[string]string{}
 	}
-	return a.categoryFolderNames(), nil
+	if name == "" {
+		delete(a.settings.CategoryDisplayNames, target)
+	} else {
+		a.settings.CategoryDisplayNames[target] = name
+	}
+	if err := saveSettings(a.settings); err != nil {
+		return a.GetCategoryDetail(target), err
+	}
+	return a.GetCategoryDetail(target), nil
 }
 
 // CreateCategory: "Yeni kategori" — benzersiz bir ad üretir, henüz hiçbir
@@ -580,19 +695,22 @@ func (a *App) CreateCategory() (string, error) {
 	return name, nil
 }
 
-func (a *App) DeleteCategory(folder string) ([]string, error) {
+func (a *App) DeleteCategory(folder string) ([]CategoryListItem, error) {
 	if folder == OthersFolder {
-		return a.categoryFolderNames(), nil
+		return a.categoryList(), nil
 	}
 	for ext, f := range a.cats {
 		if f == folder {
 			delete(a.cats, ext)
 		}
 	}
+	delete(a.settings.CategoryDisplayNames, folder)
+	delete(a.settings.CategoryColorIndex, folder)
+	_ = saveSettings(a.settings)
 	if err := a.saveCategoriesFile(); err != nil {
-		return a.categoryFolderNames(), err
+		return a.categoryList(), err
 	}
-	return a.categoryFolderNames(), nil
+	return a.categoryList(), nil
 }
 
 func (a *App) ResetCategoryToDefault(folder string) (CategoryDetail, error) {
@@ -609,6 +727,9 @@ func (a *App) ResetCategoryToDefault(folder string) (CategoryDetail, error) {
 			a.cats[ext] = folder
 		}
 	}
+	delete(a.settings.CategoryDisplayNames, folder)
+	delete(a.settings.CategoryColorIndex, folder)
+	_ = saveSettings(a.settings)
 	if err := a.saveCategoriesFile(); err != nil {
 		return a.GetCategoryDetail(folder), err
 	}
@@ -657,23 +778,23 @@ func (a *App) saveCategoriesFile() error {
 }
 
 // ImportCategories/ExportCategories: dosya iletişim kutuları.
-func (a *App) ImportCategories() ([]string, error) {
+func (a *App) ImportCategories() ([]CategoryListItem, error) {
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
 		Title:   "Kategorileri içe aktar",
 		Filters: []runtime.FileFilter{{DisplayName: "JSON", Pattern: "*.json"}},
 	})
 	if err != nil || path == "" {
-		return a.categoryFolderNames(), err
+		return a.categoryList(), err
 	}
 	imported, err := readCategories(path)
 	if err != nil {
-		return a.categoryFolderNames(), err
+		return a.categoryList(), err
 	}
 	a.cats = mergeCategories(a.cats, imported)
 	if err := a.saveCategoriesFile(); err != nil {
-		return a.categoryFolderNames(), err
+		return a.categoryList(), err
 	}
-	return a.categoryFolderNames(), nil
+	return a.categoryList(), nil
 }
 
 func (a *App) ExportCategories() error {

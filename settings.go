@@ -27,6 +27,14 @@ type Settings struct {
 	WarnIfFolderMissing bool `json:"warnIfFolderMissing"` // kayıtlı klasör artık yoksa "Klasör bulunamadı" uyarısı göster
 	AutoScanOnStartup   bool `json:"autoScanOnStartup"`   // uygulama açılışında klasörü otomatik tara
 	MaxHistoryBatches   int  `json:"maxHistoryBatches"`   // geri alınabilir son işlem sayısı: 5/10/20
+
+	// Kategoriler sayfasının "Ad" ve "Renk" alanları için kalıcı depolama.
+	// Anahtar, kategorinin hedef klasör adı (Categories map'indeki değer).
+	CategoryDisplayNames map[string]string `json:"categoryDisplayNames,omitempty"`
+	// Değer, colorPickerPresets dizisindeki 7 renk noktasının indeksi (0-6).
+	// Bir kategori burada yoksa, varsayılan (yerleşik kategoriler için
+	// kendi rengi, özel kategoriler için "Diğer" grisi) kullanılır.
+	CategoryColorIndex map[string]int `json:"categoryColorIndex,omitempty"`
 }
 
 // Ayarlar sayfasındaki seçim listelerinin izin verdiği değerler.
