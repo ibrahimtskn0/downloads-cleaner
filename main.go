@@ -80,7 +80,7 @@ func main() {
 		return
 	}
 
-	batch := HistoryBatch{Time: time.Now(), Root: root}
+	batch := HistoryBatch{Time: time.Now(), Root: root, Source: historySourceManual}
 	moved, errs := 0, 0
 	for _, item := range plan {
 		srcPath := filepath.Join(root, item.RelPath)

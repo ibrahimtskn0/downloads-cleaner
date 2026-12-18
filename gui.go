@@ -360,7 +360,7 @@ func (gs *guiState) onRun() {
 // scanNow (tepsi menüsü "Şimdi tara") arasında paylaşılan ortak taşıma
 // mantığıdır; bir arka plan goroutine'i içinden çağrılmalıdır.
 func (gs *guiState) moveAndRecord(root string, plan []PlanItem) (moved, errs int) {
-	batch := HistoryBatch{Time: time.Now(), Root: root}
+	batch := HistoryBatch{Time: time.Now(), Root: root, Source: historySourceManual}
 
 	for _, item := range plan {
 		srcPath := filepath.Join(root, item.RelPath)

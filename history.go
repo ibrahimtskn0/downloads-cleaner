@@ -15,16 +15,26 @@ type HistoryEntry struct {
 	Dest   string `json:"dest"`
 }
 
-// HistoryBatch: tek bir "Taşı" çalıştırmasında taşınan tüm dosyaların kaydı.
+// HistoryBatch: tek bir "Taşı" çalıştırmasında (veya bir otomatik taşıma
+// grubunda) taşınan tüm dosyaların kaydı.
 type HistoryBatch struct {
 	Time    time.Time      `json:"time"`
 	Root    string         `json:"root"`
+	Source  string         `json:"source"` // "manual" (Taşı/Şimdi tara) veya "auto" (otomatik izleme)
+	Undone  bool           `json:"undone"` // true ise bu kayıt zaten geri alınmış, Geçmiş sayfasında rozetle gösterilir
 	Entries []HistoryEntry `json:"entries"`
 }
 
+// Kayıt kaynağı etiketleri.
+const (
+	historySourceManual = "manual"
+	historySourceAuto   = "auto"
+)
+
 // maxHistoryBatches: dosyanın sonsuza kadar büyümemesi için saklanan en
-// fazla çalıştırma (geri alınabilir işlem) sayısı.
-const maxHistoryBatches = 20
+// fazla çalıştırma (geri alınabilir işlem) sayısı. Ayarlar sayfasından
+// değiştirilebilir (bkz. Settings.MaxHistoryBatches), bu yüzden sabit değil.
+var maxHistoryBatches = 20
 
 // historyFilePath: geçmiş kayıtlarının tutulduğu JSON dosyasının yolu.
 // Kullanıcının işletim sistemi config klasörü altında tutulur, böylece
@@ -85,21 +95,32 @@ func appendHistoryBatch(batch HistoryBatch) error {
 	return saveHistory(batches)
 }
 
-// undoLastBatch: en son taşıma çalıştırmasını geri alır: her dosyayı
-// taşındığı yerden (Dest) eski konumuna (Source) döndürür. Geri alınan
-// kaydı geçmişten çıkarır. Dosya zaten yoksa veya kaynakta aynı isimde
-// başka bir dosya oluştuysa o dosyayı atlar ve hata olarak raporlar.
-func undoLastBatch() (undone int, failed []string, err error) {
-	batches, err := loadHistory()
-	if err != nil {
-		return 0, nil, err
+// latestUndoableIndex: batches içinde henüz geri alınmamış en son kaydın
+// dizinini döner; yoksa -1.
+func latestUndoableIndex(batches []HistoryBatch) int {
+	for i := len(batches) - 1; i >= 0; i-- {
+		if !batches[i].Undone {
+			return i
+		}
 	}
-	if len(batches) == 0 {
-		return 0, nil, fmt.Errorf("Geri alınacak bir işlem bulunamadı.")
+	return -1
+}
+
+// undoBatchAt: batches[idx]'teki kaydı geri alır: her dosyayı taşındığı
+// yerden (Dest) eski konumuna (Source) döndürür. Kayıt geçmişten
+// silinmez, yalnızca Undone=true olarak işaretlenir (Geçmiş sayfasında
+// "Geri alındı" rozetiyle görünmeye devam eder). Dosya zaten yoksa veya
+// kaynakta aynı isimde başka bir dosya oluştuysa o dosyayı atlar ve hata
+// olarak raporlar.
+func undoBatchAt(batches []HistoryBatch, idx int) (undone int, failed []string, err error) {
+	if idx < 0 || idx >= len(batches) {
+		return 0, nil, fmt.Errorf("geçersiz geçmiş kaydı")
+	}
+	if batches[idx].Undone {
+		return 0, nil, fmt.Errorf("bu işlem zaten geri alınmış")
 	}
 
-	last := batches[len(batches)-1]
-	for _, e := range last.Entries {
+	for _, e := range batches[idx].Entries {
 		if _, statErr := os.Stat(e.Dest); statErr != nil {
 			failed = append(failed, e.Dest+": dosya artık orada değil")
 			continue
@@ -119,9 +140,23 @@ func undoLastBatch() (undone int, failed []string, err error) {
 		undone++
 	}
 
-	batches = batches[:len(batches)-1]
+	batches[idx].Undone = true
 	if saveErr := saveHistory(batches); saveErr != nil {
 		return undone, failed, saveErr
 	}
 	return undone, failed, nil
+}
+
+// undoLastBatch: geri alınmamış en son taşıma çalıştırmasını geri alır
+// (tepsi menüsü ve ana sayfadaki "Son taşımayı geri al" için).
+func undoLastBatch() (undone int, failed []string, err error) {
+	batches, err := loadHistory()
+	if err != nil {
+		return 0, nil, err
+	}
+	idx := latestUndoableIndex(batches)
+	if idx == -1 {
+		return 0, nil, fmt.Errorf("Geri alınacak bir işlem bulunamadı.")
+	}
+	return undoBatchAt(batches, idx)
 }

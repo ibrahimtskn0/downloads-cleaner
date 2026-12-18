@@ -67,8 +67,49 @@ func TestAppendAndUndoHistoryBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(batches) != 0 {
-		t.Fatalf("geri alınan batch geçmişten silinmeliydi, kalan: %d", len(batches))
+	if len(batches) != 1 || !batches[0].Undone {
+		t.Fatalf("geri alınan kayıt silinmemeli, Undone=true olarak kalmalıydı: %+v", batches)
+	}
+
+	// Her şey zaten geri alınmışken tekrar "son işlemi geri al" artık bu
+	// kaydı bulamamalı (Geçmiş sayfasında "Geri alındı" rozetiyle kalır).
+	if _, _, err := undoLastBatch(); err == nil {
+		t.Fatal("tüm kayıtlar geri alınmışken hata bekleniyordu")
+	}
+}
+
+func TestUndoBatchAtTwiceFails(t *testing.T) {
+	withTempConfigDir(t)
+	root := t.TempDir()
+
+	srcName := filepath.Join(root, "foto.jpg")
+	destDir := filepath.Join(root, "Images")
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	destName := filepath.Join(destDir, "foto.jpg")
+	if err := os.WriteFile(destName, []byte("icerik"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := HistoryBatch{
+		Time:   time.Now(),
+		Root:   root,
+		Source: historySourceManual,
+		Entries: []HistoryEntry{
+			{Source: srcName, Dest: destName},
+		},
+	}
+	if err := appendHistoryBatch(batch); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := undoLastBatch(); err != nil {
+		t.Fatal(err)
+	}
+	// Aynı kaydı ikinci kez geri almaya çalışmak hata vermeli.
+	if _, _, err := undoLastBatch(); err == nil {
+		t.Fatal("zaten geri alınmış kayıt için hata bekleniyordu")
 	}
 }
 

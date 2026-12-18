@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
@@ -118,25 +119,49 @@ type categoryStyle struct {
 	darkHex   string
 }
 
-var categoryStyles = map[string]categoryStyle{
-	"Images":     {icon: theme.FileImageIcon(), colorName: colorNameCatImages, lightHex: "#9B5CF6", darkHex: "#B084FA"},
-	"Videos":     {icon: theme.MediaVideoIcon(), colorName: colorNameCatVideos, lightHex: "#E5484D", darkHex: "#F06A6E"},
-	"Audio":      {icon: theme.MediaMusicIcon(), colorName: colorNameCatAudio, lightHex: "#E5489B", darkHex: "#F06AB0"},
-	"Documents":  {icon: theme.FileTextIcon(), colorName: colorNameCatDocuments, lightHex: "#3E7BF0", darkHex: "#6497F5"},
-	"Archives":   {icon: theme.StorageIcon(), colorName: colorNameCatArchives, lightHex: "#EA7A1A", darkHex: "#F4974A"},
-	"Installers": {icon: theme.FileApplicationIcon(), colorName: colorNameCatApps, lightHex: "#12A57A", darkHex: "#30C495"},
-	OthersFolder: {icon: theme.FileIcon(), colorName: colorNameCatOthers, lightHex: "#8792A6", darkHex: "#9AA4B6"},
+// categoryStyles ve skippedStyle, theme.FileImageIcon() gibi fonksiyonları
+// çağırdığı için sync.Once ile GECİKMELİ (lazy) kuruluyor: paket yüklenir
+// yüklenmez (henüz hiçbir Fyne app başlamamışken) çalışacak bir package-level
+// var olsaydı, Fyne her çağrıda zararsız ama gürültülü bir "Attempt to
+// access current Fyne app when none is started" hatası basardı (hem
+// testlerde hem de gerçek uygulama açılışında). İlk gerçek kullanımda
+// (uygulama zaten başlamışken) kurulduğu için bu sorun oluşmaz.
+var (
+	categoryStylesOnce sync.Once
+	categoryStylesMap  map[string]categoryStyle
+	skippedStyleVal    categoryStyle
+)
+
+func initCategoryStyles() {
+	categoryStylesMap = map[string]categoryStyle{
+		"Images":     {icon: theme.FileImageIcon(), colorName: colorNameCatImages, lightHex: "#9B5CF6", darkHex: "#B084FA"},
+		"Videos":     {icon: theme.MediaVideoIcon(), colorName: colorNameCatVideos, lightHex: "#E5484D", darkHex: "#F06A6E"},
+		"Audio":      {icon: theme.MediaMusicIcon(), colorName: colorNameCatAudio, lightHex: "#E5489B", darkHex: "#F06AB0"},
+		"Documents":  {icon: theme.FileTextIcon(), colorName: colorNameCatDocuments, lightHex: "#3E7BF0", darkHex: "#6497F5"},
+		"Archives":   {icon: theme.StorageIcon(), colorName: colorNameCatArchives, lightHex: "#EA7A1A", darkHex: "#F4974A"},
+		"Installers": {icon: theme.FileApplicationIcon(), colorName: colorNameCatApps, lightHex: "#12A57A", darkHex: "#30C495"},
+		OthersFolder: {icon: theme.FileIcon(), colorName: colorNameCatOthers, lightHex: "#8792A6", darkHex: "#9AA4B6"},
+	}
+	skippedStyleVal = categoryStyle{icon: theme.VisibilityOffIcon(), colorName: theme.ColorNameWarning, lightHex: "#A15C07", darkHex: "#F1A21B"}
 }
 
-// skippedStyle: "Atlanacak" kartı için (yarım indirme / gizli dosya) stil.
-var skippedStyle = categoryStyle{icon: theme.VisibilityOffIcon(), colorName: theme.ColorNameWarning, lightHex: "#A15C07", darkHex: "#F1A21B"}
+func categoryStyles() map[string]categoryStyle {
+	categoryStylesOnce.Do(initCategoryStyles)
+	return categoryStylesMap
+}
+
+func skippedStyle() categoryStyle {
+	categoryStylesOnce.Do(initCategoryStyles)
+	return skippedStyleVal
+}
 
 // styleForCategory: bilinmeyen bir kategori adı için "Diğer" stilini döner.
 func styleForCategory(name string) categoryStyle {
-	if s, ok := categoryStyles[name]; ok {
+	styles := categoryStyles()
+	if s, ok := styles[name]; ok {
 		return s
 	}
-	return categoryStyles[OthersFolder]
+	return styles[OthersFolder]
 }
 
 // categoryIcon: kategoriye göre renklendirilmiş (açık/koyu temaya duyarlı) ikonu döner.
@@ -147,15 +172,15 @@ func categoryIcon(name string) fyne.Resource {
 
 // skippedIcon: "Atlanacak" kartının (yarım indirme/gizli dosya) renklendirilmiş ikonu.
 func skippedIcon() fyne.Resource {
-	return theme.NewColoredResource(skippedStyle.icon, skippedStyle.colorName)
+	return theme.NewColoredResource(skippedStyle().icon, skippedStyle().colorName)
 }
 
 // skippedIconTint: "Atlanacak" kartının ikon karesi zemin rengi.
 func skippedIconTint(dark bool) color.Color {
 	if dark {
-		return hexAlpha(skippedStyle.darkHex, 0x33)
+		return hexAlpha(skippedStyle().darkHex, 0x33)
 	}
-	return hexAlpha(skippedStyle.lightHex, 0x24)
+	return hexAlpha(skippedStyle().lightHex, 0x24)
 }
 
 // categoryIconTint: ikon karesinin soluk zemin rengi (kategori rengi %14/%20 saydam).
@@ -232,7 +257,7 @@ func (t *appTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) co
 		return p.danger
 	case colorNameCatImages, colorNameCatVideos, colorNameCatAudio, colorNameCatDocuments,
 		colorNameCatArchives, colorNameCatApps, colorNameCatOthers:
-		for catName, s := range categoryStyles {
+		for catName, s := range categoryStyles() {
 			if s.colorName == name {
 				return categorySolid(catName, d)
 			}

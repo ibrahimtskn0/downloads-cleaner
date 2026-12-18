@@ -114,13 +114,17 @@ func (gs *guiState) refreshTrayUndoLabel() {
 	}
 
 	batches, err := loadHistory()
-	if err != nil || len(batches) == 0 {
+	idx := -1
+	if err == nil {
+		idx = latestUndoableIndex(batches)
+	}
+	if idx == -1 {
 		gs.trayUndoItem.Label = "Son taşımayı geri al"
 		gs.trayUndoItem.Disabled = true
 		return
 	}
 
-	last := batches[len(batches)-1]
+	last := batches[idx]
 	gs.trayUndoItem.Label = fmt.Sprintf("Son taşımayı geri al (%d dosya)", len(last.Entries))
 	gs.trayUndoItem.Disabled = false
 }

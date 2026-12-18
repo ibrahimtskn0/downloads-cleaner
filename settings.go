@@ -17,11 +17,28 @@ type Settings struct {
 	AutoWatch         bool     `json:"autoWatch"`         // klasörü sürekli izleyip yeni dosyaları otomatik taşı
 	PreserveStructure bool     `json:"preserveStructure"` // alt klasör yapısını koru
 	IncludeSubdirs    bool     `json:"includeSubdirs"`
+
+	// Aşağıdakiler Ayarlar sayfasının yeni tasarımı için eklendi.
+	NotifyOnMove        bool `json:"notifyOnMove"`        // otomatik taşıma sonrası sistem bildirimi göster
+	WatchDelaySeconds   int  `json:"watchDelaySeconds"`   // izlemede dosyayı taşımadan önce bekleme süresi (sn): 5/10/30/60
+	WatchTopLevelOnly   bool `json:"watchTopLevelOnly"`   // sadece en üst klasörü izle (false = alt klasörleri de izle)
+	WarnIfFolderMissing bool `json:"warnIfFolderMissing"` // kayıtlı klasör artık yoksa "Klasör bulunamadı" uyarısı göster
+	AutoScanOnStartup   bool `json:"autoScanOnStartup"`   // uygulama açılışında klasörü otomatik tara
+	MaxHistoryBatches   int  `json:"maxHistoryBatches"`   // geri alınabilir son işlem sayısı: 5/10/20
 }
+
+// Ayarlar sayfasındaki seçim listelerinin izin verdiği değerler.
+var watchDelayOptions = []int{5, 10, 30, 60}
+var historyLimitOptions = []int{5, 10, 20}
 
 func defaultSettings() Settings {
 	return Settings{
-		Theme: "system",
+		Theme:               "system",
+		WatchDelaySeconds:   10,
+		WatchTopLevelOnly:   true,
+		WarnIfFolderMissing: true,
+		AutoScanOnStartup:   true,
+		MaxHistoryBatches:   20,
 	}
 }
 
@@ -54,6 +71,16 @@ func loadSettings() (Settings, error) {
 	}
 	if s.Theme == "" {
 		s.Theme = "system"
+	}
+	// Eski (bu alanlar eklenmeden önce kaydedilmiş) bir settings.json'da bu
+	// sayısal alanlar sıfır gelir; 0 hiçbir zaman geçerli bir seçim
+	// olmadığından bunu "ayarlanmamış" sinyali olarak kullanıp varsayılana
+	// çekiyoruz.
+	if s.WatchDelaySeconds == 0 {
+		s.WatchDelaySeconds = 10
+	}
+	if s.MaxHistoryBatches == 0 {
+		s.MaxHistoryBatches = 20
 	}
 	return s, nil
 }
