@@ -12,16 +12,35 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
+// renamedEntry: "Taşı" sırasında hedefte aynı isimde dosya olduğu için
+// otomatik olarak yeniden adlandırılan bir dosyanın kaydı (Sonuç sayfası
+// için).
+type renamedEntry struct {
+	RelOriginal string
+	RelFinal    string
+}
+
+// moveResult: bir "Taşı" çalıştırmasının Sonuç sayfasında gösterilecek
+// tüm özeti.
+type moveResult struct {
+	Root        string
+	Started     time.Time
+	Duration    time.Duration
+	Total       int
+	Moved       int
+	MovedSize   int64
+	Errors      int
+	Skipped     int // tarama sırasında atlanan (yarım indirme/gizli) dosya sayısı
+	SkippedSize int64
+	Renamed     []renamedEntry
+}
+
 // guiState: ana pencerenin ihtiyaç duyduğu, farklı geri çağrılar (buton
 // tıklamaları, goroutine'ler) arasında paylaşılan durumu bir arada tutar.
-// Fonksiyonlar arasında tek tek değişken taşımak yerine tek bir işaretçi
-// dolaştırmayı kolaylaştırır.
 type guiState struct {
 	app fyne.App
 	win fyne.Window
@@ -30,8 +49,14 @@ type guiState struct {
 	cats       Categories
 	configPath string
 
-	root string
-	plan []*PlanItem
+	folderPath string // Düzenle sayfasında seçili/yazılı klasör yolu
+	root       string // en son başarıyla çözülen (var olduğu doğrulanmış) klasör
+	plan       []*PlanItem
+
+	scanning         bool
+	scanErr          string
+	scanSkippedCount int
+	scanSkippedSize  int64
 
 	watcher   *Watcher
 	watchRoot string
@@ -45,16 +70,22 @@ type guiState struct {
 	logger    *log.Logger
 	logCloser io.Closer
 
-	dirEntry    *widget.Entry
-	chkSub      *widget.Check
-	chkPreserve *widget.Check
-	previewArea *fyne.Container
-	logLabel    *widget.Label
-	status      *widget.Label
-	btnUndo     *widget.Button
-	btnPreview  *widget.Button
-	btnRun      *widget.Button
-	watchStatus *widget.Label
+	// Kabuk / sayfa durumu. page: "edit" | "categories" | "history" | "settings".
+	// editView (yalnızca page == "edit" iken anlamlı): "scan" | "preview" | "result".
+	page     string
+	editView string
+
+	searchText string
+
+	resultMoving           bool
+	resultProgressBar      *widget.ProgressBar
+	resultCurrentFileLabel *widget.Label
+	lastResult             *moveResult
+
+	selectedCategory string // Kategoriler sayfasında seçili kategori adı
+
+	previewExpanded   map[string]bool // Önizleme sayfasında hangi kategori gruplarının açık olduğu
+	previewResultsBox *fyne.Container // arama kutusu odağını korumak için ayrı güncellenen sonuç listesi
 }
 
 // startGUI: uygulamanın masaüstü arayüzünü oluşturur ve çalıştırır.
@@ -70,7 +101,7 @@ func startGUI() {
 	// hata loglar. Uygulamaya sabit bir simge atayarak bunu önlüyoruz.
 	a.SetIcon(theme.FyneLogo())
 
-	gs := &guiState{app: a}
+	gs := &guiState{app: a, page: "edit", editView: "scan"}
 
 	settings, err := loadSettings()
 	if err != nil {
@@ -91,28 +122,32 @@ func startGUI() {
 
 	w := a.NewWindow("Downloads Cleaner")
 	gs.win = w
-	w.Resize(fyne.NewSize(960, 600))
+	w.Resize(fyne.NewSize(1040, 680))
 
 	if catErr != nil && gs.configPath != "" {
 		gs.appendLog("[UYARI] Kategori dosyası okunamadı, varsayılanlar kullanılıyor: " + catErr.Error())
 	}
 
-	content := gs.buildMainContent()
-	w.SetContent(content)
-
 	trayEnabled := setupTray(gs)
 
-	// Varsayılan klasör ayarlanmışsa doldur; bulunamıyorsa kullanıcıyı
-	// engelleyen bir diyalog değil, sessiz bir uyarı göster.
+	folderMissing := false
 	if gs.settings.DefaultDir != "" {
-		if resolved, err := resolveDownloadsDir(gs.settings.DefaultDir); err == nil {
-			gs.dirEntry.SetText(resolved)
+		if resolved, rerr := resolveDownloadsDir(gs.settings.DefaultDir); rerr == nil {
+			gs.folderPath = resolved
 		} else {
-			gs.status.SetText("Uyarı: kayıtlı varsayılan klasör bulunamadı, lütfen tekrar seçin.")
+			folderMissing = true
 		}
 	}
 
-	if gs.settings.AutoWatch && gs.dirEntry.Text != "" {
+	gs.refreshShell()
+
+	if folderMissing && gs.settings.WarnIfFolderMissing {
+		gs.showFolderNotFoundDialog(gs.settings.DefaultDir)
+	} else if gs.folderPath != "" && gs.settings.AutoScanOnStartup {
+		gs.runScanAndRefresh()
+	}
+
+	if gs.settings.AutoWatch && gs.folderPath != "" {
 		gs.startWatching()
 	}
 
@@ -160,168 +195,101 @@ func (gs *guiState) appendLog(line string) {
 	if gs.logger != nil {
 		gs.logger.Println(line)
 	}
-	if gs.logLabel != nil {
-		text := strings.Join(gs.logBuf, "\n")
-		onUI(func() { gs.logLabel.SetText(text) })
+}
+
+// setPage: sol menüden bir sayfaya geçer ve tüm pencere içeriğini o sayfaya
+// göre yeniden kurar.
+func (gs *guiState) setPage(page string) {
+	gs.page = page
+	if page == "edit" {
+		gs.editView = "scan"
 	}
+	gs.refreshShell()
 }
 
-func (gs *guiState) buildMainContent() fyne.CanvasObject {
-	gs.dirEntry = widget.NewEntry()
-	gs.dirEntry.SetPlaceHolder(`Örn: C:\Users\user\Downloads`)
-
-	btnPick := widget.NewButton("Klasör Seç", func() {
-		d := dialog.NewFolderOpen(func(uri fyne.ListableURI, err error) {
-			if err != nil || uri == nil {
-				return
-			}
-			gs.dirEntry.SetText(uri.Path())
-		}, gs.win)
-
-		if home, err := os.UserHomeDir(); err == nil {
-			if l, err := storage.ListerForURI(storage.NewFileURI(home)); err == nil {
-				d.SetLocation(l)
-			}
-		}
-		d.Show()
-	})
-
-	gs.chkSub = widget.NewCheck("Alt klasörleri tarasın", nil)
-	gs.chkSub.SetChecked(gs.settings.IncludeSubdirs)
-
-	gs.chkPreserve = widget.NewCheck("Alt klasör yapısını koru", nil)
-	gs.chkPreserve.SetChecked(gs.settings.PreserveStructure)
-
-	btnSettings := widget.NewButton("Ayarlar", func() { gs.showSettingsDialog() })
-	btnCategories := widget.NewButton("Kategoriler", func() { gs.showCategoryEditor() })
-	btnHistory := widget.NewButton("Geçmiş", func() { gs.showHistoryDialog() })
-
-	gs.previewArea = container.NewVBox(widget.NewLabel("Önizleme için bir klasör seçip \"Önizleme\" butonuna basın."))
-	previewScroll := container.NewVScroll(gs.previewArea)
-
-	gs.logLabel = widget.NewLabel("")
-	gs.logLabel.Wrapping = fyne.TextWrapWord
-	logScroll := container.NewVScroll(gs.logLabel)
-
-	gs.status = widget.NewLabel("")
-	gs.watchStatus = widget.NewLabel("")
-
-	gs.btnPreview = widget.NewButton("Önizleme", func() { gs.onPreview() })
-	gs.btnRun = widget.NewButton("Taşı", func() { gs.onRun() })
-	gs.btnRun.Disable()
-
-	gs.btnUndo = widget.NewButton("Son İşlemi Geri Al", func() { gs.onUndo() })
-	gs.btnUndo.Disable()
-
-	topRow := container.NewBorder(nil, nil, widget.NewLabel("Klasör:"), btnPick, gs.dirEntry)
-	optsRow := container.NewHBox(gs.chkSub, gs.chkPreserve)
-	toolsRow := container.NewHBox(btnSettings, btnCategories, btnHistory)
-	actionsRow := container.NewHBox(gs.btnPreview, gs.btnRun, gs.btnUndo)
-
-	left := container.NewVBox(topRow, optsRow, toolsRow, actionsRow, gs.status, gs.watchStatus)
-
-	right := container.NewVSplit(previewScroll, logScroll)
-	right.SetOffset(0.6)
-
-	split := container.NewHSplit(left, right)
-	split.Offset = 0.38
-	return split
+// refreshShell: tüm pencere içeriğini (sol menü + sağdaki geçerli sayfa)
+// güncel duruma göre yeniden kurar. Bu uygulamada performans kaygısı
+// olmadığından, her değişiklikte ince taneli güncelleme yerine bu daha
+// basit ve hataya daha az açık yaklaşım tercih edildi — tek istisna,
+// odağı korumak için Önizleme sayfasının arama kutusu (bkz. ui_preview.go).
+func (gs *guiState) refreshShell() {
+	gs.win.SetContent(gs.buildShell())
 }
 
-// onPreview: seçilen klasörü tarar, bir taşıma planı çıkarır ve kategoriye
-// göre gruplanmış, her dosyanın hariç tutulabildiği bir önizleme gösterir.
-func (gs *guiState) onPreview() {
-	resolved, err := resolveDownloadsDir(gs.dirEntry.Text)
+// buildShell: sol menü ile sağdaki geçerli sayfayı yan yana yerleştirir.
+func (gs *guiState) buildShell() fyne.CanvasObject {
+	sidebar := gs.buildSidebar()
+
+	var page fyne.CanvasObject
+	switch gs.page {
+	case "categories":
+		page = gs.buildCategoriesPage()
+	case "history":
+		page = gs.buildHistoryPage()
+	case "settings":
+		page = gs.buildSettingsPage()
+	default:
+		page = gs.buildEditAreaPage()
+	}
+
+	return container.NewBorder(nil, nil, sidebar, nil, page)
+}
+
+// runScanAndRefresh: gs.folderPath'i tarar (buildPlan + atlanan sayısı),
+// sonucu gs.plan/gs.scan* alanlarına yazar ve pencereyi günceller.
+// Taramanın kendisi büyük klasörlerde zaman alabileceğinden arka planda
+// çalışır.
+func (gs *guiState) runScanAndRefresh() {
+	resolved, err := resolveDownloadsDir(gs.folderPath)
 	if err != nil {
-		dialog.ShowError(err, gs.win)
+		gs.root = ""
+		gs.plan = nil
+		gs.scanErr = err.Error()
+		gs.refreshShell()
 		return
 	}
-	gs.root = resolved
-	managed := makeManagedSet(gs.cats)
-	extraSkip := gs.settings.extraSkipSet()
-	includeSub := gs.chkSub.Checked
-	preserve := gs.chkPreserve.Checked
 
-	gs.status.SetText("Önizleme hazırlanıyor...")
-	gs.btnRun.Disable()
-	gs.previewArea.Objects = []fyne.CanvasObject{widget.NewLabel("Taranıyor...")}
-	gs.previewArea.Refresh()
+	gs.scanning = true
+	gs.scanErr = ""
+	gs.refreshShell()
+
+	includeSub := gs.settings.IncludeSubdirs
+	preserve := gs.settings.PreserveStructure
+	cats := gs.cats
+	skip := gs.settings.skipOptions()
 
 	go func() {
-		rawPlan, perr := buildPlan(resolved, includeSub, preserve, gs.cats, managed, extraSkip)
-		if perr != nil {
-			onUI(func() {
-				gs.status.SetText("Hata: " + perr.Error())
-			})
-			return
-		}
-
-		plan := make([]*PlanItem, len(rawPlan))
-		for i := range rawPlan {
-			item := rawPlan[i]
-			plan[i] = &item
-		}
-		gs.plan = plan
-
+		res, serr := runScan(resolved, includeSub, preserve, cats, skip)
 		onUI(func() {
-			gs.renderPreview()
-			gs.status.SetText(fmt.Sprintf("Toplam %d dosya bulundu.", len(plan)))
-			gs.appendLog(fmt.Sprintf("[INFO] Toplam %d dosya bulundu.", len(plan)))
-			if len(plan) > 0 {
-				gs.btnRun.Enable()
+			gs.scanning = false
+			if serr != nil {
+				gs.scanErr = serr.Error()
+				gs.refreshShell()
+				return
 			}
+			gs.root = resolved
+			plan := make([]*PlanItem, len(res.Plan))
+			for i := range res.Plan {
+				item := res.Plan[i]
+				plan[i] = &item
+			}
+			gs.plan = plan
+			gs.previewExpanded = nil
+			gs.searchText = ""
+			gs.scanSkippedCount = res.SkippedCount
+			gs.scanSkippedSize = res.SkippedSize
+			gs.appendLog(fmt.Sprintf("[INFO] Tarama tamamlandı: %d dosya bulundu, %d atlandı.", len(plan), res.SkippedCount))
+			gs.refreshShell()
 		})
 	}()
 }
 
-// renderPreview: gs.plan içeriğini kategoriye göre gruplanmış bir
-// Accordion olarak gösterir. Her satırdaki onay kutusu, o dosyanın
-// taşınıp taşınmayacağını (Include) kontrol eder.
-func (gs *guiState) renderPreview() {
-	if len(gs.plan) == 0 {
-		gs.previewArea.Objects = []fyne.CanvasObject{widget.NewLabel("Taşınacak dosya bulunamadı.")}
-		gs.previewArea.Refresh()
-		return
-	}
-
-	groups := map[string][]*PlanItem{}
-	var order []string
-	for _, item := range gs.plan {
-		if _, ok := groups[item.Category]; !ok {
-			order = append(order, item.Category)
-		}
-		groups[item.Category] = append(groups[item.Category], item)
-	}
-
-	acc := widget.NewAccordion()
-	for _, cat := range order {
-		items := groups[cat]
-		box := container.NewVBox()
-		for _, item := range items {
-			it := item // closure için yerel kopya
-			chk := widget.NewCheck(it.RelPath, func(checked bool) {
-				it.Include = checked
-			})
-			chk.SetChecked(it.Include)
-			box.Add(chk)
-		}
-		title := fmt.Sprintf("%s (%d dosya)", cat, len(items))
-		accItem := widget.NewAccordionItem(title, box)
-		accItem.Open = true
-		acc.Append(accItem)
-	}
-
-	gs.previewArea.Objects = []fyne.CanvasObject{acc}
-	gs.previewArea.Refresh()
-}
-
-// onRun: önizlemede "dahil" olarak işaretlenmiş dosyaları gerçekten taşır
-// ve bu çalıştırmayı geri alınabilmesi için geçmişe kaydeder.
-func (gs *guiState) onRun() {
+// startMove: Önizleme sayfasında işaretli (Include=true) dosyaları taşır.
+// Sonuç sayfasına hemen geçer ve ilerlemeyi canlı günceller.
+func (gs *guiState) startMove() {
 	if gs.root == "" || len(gs.plan) == 0 {
 		return
 	}
-
 	var toMove []PlanItem
 	for _, item := range gs.plan {
 		if item.Include {
@@ -329,52 +297,74 @@ func (gs *guiState) onRun() {
 		}
 	}
 	if len(toMove) == 0 {
-		gs.status.SetText("Taşınacak hiçbir dosya seçili değil.")
 		return
 	}
 
 	root := gs.root
-	gs.status.SetText("Dosyalar taşınıyor...")
-	gs.btnRun.Disable()
-	gs.btnPreview.Disable()
+	skippedCount := gs.scanSkippedCount
+	skippedSize := gs.scanSkippedSize
+
+	gs.resultMoving = true
+	gs.editView = "result"
+	gs.refreshShell()
 
 	go func() {
-		moved, errs := gs.moveAndRecord(root, toMove)
+		result := gs.moveAndRecord(root, toMove, historySourceManual, func(done, total int) {
+			if gs.resultProgressBar != nil && total > 0 {
+				gs.resultProgressBar.SetValue(float64(done) / float64(total))
+			}
+			if gs.resultCurrentFileLabel != nil && done-1 >= 0 && done-1 < len(toMove) {
+				gs.resultCurrentFileLabel.SetText(toMove[done-1].RelPath)
+			}
+		})
+		result.Skipped = skippedCount
+		result.SkippedSize = skippedSize
 
 		onUI(func() {
-			gs.status.SetText(fmt.Sprintf("İşlem tamamlandı. %d taşındı, %d hata.", moved, errs))
-			gs.btnPreview.Enable()
+			gs.resultMoving = false
+			gs.lastResult = &result
 			gs.plan = nil
-			gs.previewArea.Objects = []fyne.CanvasObject{widget.NewLabel("Önizleme için bir klasör seçip \"Önizleme\" butonuna basın.")}
-			gs.previewArea.Refresh()
-			if moved > 0 {
-				gs.btnUndo.Enable()
-			}
 			gs.refreshTrayStatus()
+			gs.refreshShell()
+			if gs.settings.NotifyOnMove {
+				gs.sendMoveNotification(result.Moved, nil)
+			}
 		})
 	}()
 }
 
 // moveAndRecord: verilen plandaki dosyaları taşır, her adımı loglar ve
-// taşınanları tek bir HistoryBatch olarak geçmişe kaydeder. onRun ve
-// scanNow (tepsi menüsü "Şimdi tara") arasında paylaşılan ortak taşıma
-// mantığıdır; bir arka plan goroutine'i içinden çağrılmalıdır.
-func (gs *guiState) moveAndRecord(root string, plan []PlanItem) (moved, errs int) {
-	batch := HistoryBatch{Time: time.Now(), Root: root, Source: historySourceManual}
+// taşınanları tek bir HistoryBatch olarak geçmişe kaydeder. onItem (nil
+// olabilir) her dosyadan sonra (done, total) ile çağrılır; ana iş
+// parçacığında çalıştırılır (ilerleme çubuğunu güncellemek için).
+func (gs *guiState) moveAndRecord(root string, plan []PlanItem, source string, onItem func(done, total int)) moveResult {
+	started := time.Now()
+	batch := HistoryBatch{Time: started, Root: root, Source: source}
+	result := moveResult{Root: root, Started: started, Total: len(plan)}
 
-	for _, item := range plan {
+	for i, item := range plan {
 		srcPath := filepath.Join(root, item.RelPath)
 		finalPath, merr := moveFile(root, item)
 		if merr != nil {
-			errs++
+			result.Errors++
 			rel, errText := item.RelPath, merr.Error()
-			onUI(func() { gs.appendLog("[ERROR] " + rel + " taşınamadı: " + errText) })
-			continue
+			onUI(func() { gs.appendLog("[HATA] " + rel + " taşınamadı: " + errText) })
+		} else {
+			result.Moved++
+			result.MovedSize += item.Size
+			batch.Entries = append(batch.Entries, HistoryEntry{Source: srcPath, Dest: finalPath})
+			if filepath.Base(finalPath) != filepath.Base(item.DestPath) {
+				relOrig, _ := filepath.Rel(root, item.DestPath)
+				relFinal, _ := filepath.Rel(root, finalPath)
+				result.Renamed = append(result.Renamed, renamedEntry{RelOriginal: relOrig, RelFinal: relFinal})
+			}
+			rel := item.RelPath
+			onUI(func() { gs.appendLog("[TAŞINDI] " + rel + " -> " + finalPath) })
 		}
-		moved++
-		batch.Entries = append(batch.Entries, HistoryEntry{Source: srcPath, Dest: finalPath})
-		rel := item.RelPath
-		onUI(func() { gs.appendLog("[MOVED] " + rel + " -> " + finalPath) })
+		if onItem != nil {
+			done, total := i+1, len(plan)
+			onUI(func() { onItem(done, total) })
+		}
 	}
 
 	if len(batch.Entries) > 0 {
@@ -383,15 +373,17 @@ func (gs *guiState) moveAndRecord(root string, plan []PlanItem) (moved, errs int
 		}
 	}
 
-	return moved, errs
+	result.Duration = time.Since(started)
+	return result
 }
 
-// scanNow: tepsi menüsündeki "Şimdi tara" seçeneğiyle, izlenen (veya arayüzde
-// seçili) klasörü beklemeden hemen tarar ve eşleşen tüm dosyaları taşır.
+// scanNow: tepsi menüsündeki "Şimdi tara" seçeneğiyle, izlenen (veya
+// arayüzde seçili) klasörü beklemeden hemen tarar ve eşleşen tüm dosyaları
+// taşır (önizleme olmadan, doğrudan).
 func (gs *guiState) scanNow() {
 	target := gs.watchRoot
 	if target == "" {
-		target = gs.dirEntry.Text
+		target = gs.folderPath
 	}
 	resolved, err := resolveDownloadsDir(target)
 	if err != nil {
@@ -399,71 +391,108 @@ func (gs *guiState) scanNow() {
 		return
 	}
 
-	managed := makeManagedSet(gs.cats)
-	extraSkip := gs.settings.extraSkipSet()
+	cats := gs.cats
+	skip := gs.settings.skipOptions()
 	includeSub := gs.settings.IncludeSubdirs
 	preserve := gs.settings.PreserveStructure
-	if gs.chkSub != nil {
-		includeSub = gs.chkSub.Checked
-	}
-	if gs.chkPreserve != nil {
-		preserve = gs.chkPreserve.Checked
-	}
 
 	gs.appendLog("[İZLEME] Şimdi tara başlatıldı: " + resolved)
 
 	go func() {
-		plan, perr := buildPlan(resolved, includeSub, preserve, gs.cats, managed, extraSkip)
+		managed := makeManagedSet(cats)
+		plan, perr := buildPlan(resolved, includeSub, preserve, cats, managed, skip)
 		if perr != nil {
 			onUI(func() { gs.appendLog("[HATA] Şimdi tara: " + perr.Error()) })
 			return
 		}
 
-		moved, errs := gs.moveAndRecord(resolved, plan)
+		result := gs.moveAndRecord(resolved, plan, historySourceManual, nil)
 
 		onUI(func() {
-			gs.appendLog(fmt.Sprintf("[İZLEME] Şimdi tara tamamlandı: %d taşındı, %d hata.", moved, errs))
-			if moved > 0 {
-				gs.btnUndo.Enable()
-			}
+			gs.appendLog(fmt.Sprintf("[İZLEME] Şimdi tara tamamlandı: %d taşındı, %d hata.", result.Moved, result.Errors))
 			gs.refreshTrayStatus()
+			if gs.page == "edit" {
+				gs.refreshShell()
+			}
 		})
 	}()
 }
 
-// onUndo: en son taşıma çalıştırmasını geri alır.
+// onUndo: en son geri alınabilir taşıma çalıştırmasını geri alır (tepsi
+// menüsü ve Sonuç/Geçmiş sayfalarındaki "Geri al" düğmeleri için).
 func (gs *guiState) onUndo() {
 	undone, failed, err := undoLastBatch()
 	if err != nil {
-		dialog.ShowError(err, gs.win)
+		gs.appendLog("[HATA] Geri alma: " + err.Error())
+		gs.refreshShell()
 		return
 	}
 	gs.appendLog(fmt.Sprintf("[GERİ ALINDI] %d dosya eski konumuna döndürüldü.", undone))
 	for _, f := range failed {
 		gs.appendLog("[GERİ ALMA HATASI] " + f)
 	}
-	gs.btnUndo.Disable()
-	gs.status.SetText(fmt.Sprintf("%d dosya geri alındı, %d dosya geri alınamadı.", undone, len(failed)))
 	gs.refreshTrayStatus()
+	gs.refreshShell()
+}
+
+// undoHistoryBatch: Geçmiş sayfasından belirli bir kaydı (dizine göre)
+// geri alır.
+func (gs *guiState) undoHistoryBatch(idx int) {
+	batches, err := loadHistory()
+	if err != nil {
+		gs.appendLog("[HATA] Geçmiş okunamadı: " + err.Error())
+		gs.refreshShell()
+		return
+	}
+	undone, failed, uerr := undoBatchAt(batches, idx)
+	if uerr != nil {
+		gs.appendLog("[HATA] Geri alma: " + uerr.Error())
+		gs.refreshShell()
+		return
+	}
+	gs.appendLog(fmt.Sprintf("[GERİ ALINDI] %d dosya eski konumuna döndürüldü.", undone))
+	for _, f := range failed {
+		gs.appendLog("[GERİ ALMA HATASI] " + f)
+	}
+	gs.refreshTrayStatus()
+	gs.refreshShell()
 }
 
 func (gs *guiState) startWatching() {
 	if gs.watcher != nil {
 		return
 	}
-	resolved, err := resolveDownloadsDir(gs.dirEntry.Text)
+	resolved, err := resolveDownloadsDir(gs.folderPath)
 	if err != nil {
-		gs.watchStatus.SetText("İzleme başlatılamadı: " + err.Error())
+		gs.appendLog("[İZLEME] Başlatılamadı: " + err.Error())
 		return
 	}
-	watcher, err := startWatcher(resolved, gs.cats, gs.settings.extraSkipSet(), gs.chkPreserve.Checked, gs.appendLog)
+	watcher, err := startWatcher(watcherOptions{
+		Root:              resolved,
+		Cats:              gs.cats,
+		Skip:              gs.settings.skipOptions(),
+		PreserveStructure: gs.settings.PreserveStructure,
+		Recursive:         !gs.settings.WatchTopLevelOnly,
+		DelaySeconds:      gs.settings.WatchDelaySeconds,
+		OnLog:             gs.appendLog,
+		OnBatchMoved: func(total int, byCategory map[string]int) {
+			onUI(func() {
+				if gs.settings.NotifyOnMove {
+					gs.sendMoveNotification(total, byCategory)
+				}
+				gs.refreshTrayStatus()
+				if gs.page == "edit" || gs.page == "history" {
+					gs.refreshShell()
+				}
+			})
+		},
+	})
 	if err != nil {
-		gs.watchStatus.SetText("İzleme başlatılamadı: " + err.Error())
+		gs.appendLog("[İZLEME] Başlatılamadı: " + err.Error())
 		return
 	}
 	gs.watcher = watcher
 	gs.watchRoot = resolved
-	gs.watchStatus.SetText("İzleniyor: " + resolved)
 	gs.refreshTrayStatus()
 }
 
@@ -474,8 +503,41 @@ func (gs *guiState) stopWatching() {
 	gs.watcher.Stop()
 	gs.watcher = nil
 	gs.watchRoot = ""
-	gs.watchStatus.SetText("")
 	gs.refreshTrayStatus()
+}
+
+// sendMoveNotification: otomatik taşıma sonrası sistem bildirimi gösterir.
+// byCategory nil ise (manuel taşıma) kategori özeti yazılmaz.
+func (gs *guiState) sendMoveNotification(total int, byCategory map[string]int) {
+	if gs.app == nil || total == 0 {
+		return
+	}
+	title := fmt.Sprintf("%d dosya taşındı", total)
+	body := ""
+	if len(byCategory) > 0 {
+		body = categorySummaryText(byCategory)
+	}
+	gs.app.SendNotification(fyne.NewNotification(title, body))
+}
+
+// categorySummaryText: {"Images":2,"Documents":1} -> "Görseller 2, Belgeler 1".
+func categorySummaryText(byCategory map[string]int) string {
+	order := []string{"Images", "Videos", "Audio", "Documents", "Archives", "Installers", OthersFolder}
+	seen := map[string]bool{}
+	var parts []string
+	for _, cat := range order {
+		if n, ok := byCategory[cat]; ok && n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", categoryDisplayName(cat), n))
+			seen[cat] = true
+		}
+	}
+	for cat, n := range byCategory {
+		if seen[cat] || n == 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", categoryDisplayName(cat), n))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // onUI: verilen fonksiyonu Fyne'ın ana (UI) iş parçacığında çalıştırır.
