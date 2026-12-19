@@ -1,8 +1,37 @@
 // app.js: Wails arayüzünün tüm sayfa mantığı. Go tarafı (app.go) sadece
 // veri/aksiyon sağlıyor; DOM'u çizmek ve güncellemek burada yapılıyor.
+// Bu dosya, gönderilen tasarımın birebir karşılığı olan index.html/
+// style.css/icons.js'e göre yazıldı (bkz. PRESET_COLOR_VAR, CATEGORY_ICON,
+// iconHTML — icons.js).
 
-const App = window.go.main.App;
+// Wails'in window.go/window.runtime bağlamaları, bu script çalışmaya
+// başladığı anda henüz hazır olmayabilir (webview tarafında asenkron
+// enjekte ediliyor) — bu yüzden en üstte doğrudan "const App =
+// window.go.main.App" okumak bazen sessizce patlayıp tüm dosyanın
+// çalışmasını engelliyordu. Bunun yerine hazır olana kadar kısa
+// aralıklarla bekleyip öyle devam ediyoruz.
+let App;
 
+function waitForWails(timeoutMs) {
+  timeoutMs = timeoutMs || 8000;
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    (function check() {
+      if (window.go && window.go.main && window.go.main.App && window.runtime) {
+        resolve();
+      } else if (Date.now() - start > timeoutMs) {
+        reject(new Error("Wails çalışma zamanı zamanında yüklenmedi."));
+      } else {
+        setTimeout(check, 25);
+      }
+    })();
+  });
+}
+
+// Yerleşik 7 kategorinin arayüzde gösterilen Türkçe adı (ui_format.go'daki
+// categoryDisplayNames ile aynı). Kullanıcının Ayarlar/Kategoriler'den
+// kalıcı olarak verdiği özel ad varsa (settings.categoryDisplayNames), o
+// önceliklidir — app.go'daki categoryDisplayNameFor ile aynı mantık.
 const CATEGORY_DISPLAY_NAME = {
   Images: "Görseller",
   Videos: "Videolar",
@@ -13,8 +42,32 @@ const CATEGORY_DISPLAY_NAME = {
   Others: "Diğer",
 };
 
+// app.go'daki builtinCategoryColorIndex ile aynı sıra.
+const BUILTIN_COLOR_INDEX = {
+  Images: 0,
+  Videos: 1,
+  Audio: 2,
+  Documents: 3,
+  Archives: 4,
+  Installers: 5,
+  Others: 6,
+};
+
 function categoryDisplayName(folder) {
+  const custom = state.settings && state.settings.categoryDisplayNames;
+  if (custom && custom[folder]) return custom[folder];
   return CATEGORY_DISPLAY_NAME[folder] || folder;
+}
+
+function categoryColorIndexOf(folder) {
+  const custom = state.settings && state.settings.categoryColorIndex;
+  if (custom && folder in custom) return custom[folder];
+  if (folder in BUILTIN_COLOR_INDEX) return BUILTIN_COLOR_INDEX[folder];
+  return 6;
+}
+
+function categoryColorVarOf(folder) {
+  return categoryColorVar(categoryColorIndexOf(folder));
 }
 
 function formatSize(bytes) {
@@ -23,16 +76,29 @@ function formatSize(bytes) {
   if (bytes >= gb) { v = bytes / gb; suffix = "GB"; }
   else if (bytes >= mb) { v = bytes / mb; suffix = "MB"; }
   else if (bytes >= kb) { v = bytes / kb; suffix = "KB"; }
-  else { return bytes + " B"; }
+  else { return (bytes || 0) + " B"; }
   return v.toFixed(1).replace(".", ",") + " " + suffix;
 }
 
 function fileCountText(n) {
-  return n + " dosya";
+  return (n || 0) + " dosya";
+}
+
+function relDest(root, destPath) {
+  if (!root || !destPath) return "";
+  let rel = destPath;
+  if (rel.startsWith(root)) rel = rel.slice(root.length);
+  return rel.replace(/^[\\/]+/, "");
 }
 
 function qs(sel, root) { return (root || document).querySelector(sel); }
 function qsa(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
 
 function showToast(msg) {
   const t = qs("#toast");
@@ -49,14 +115,30 @@ function showToast(msg) {
 const state = {
   settings: null,
   folderPath: "",
+  logPath: "",
   scan: null, // ScanState
   previewSearch: "",
   expanded: {}, // kategori -> açık/kapalı
+  editSubview: "scan",
   categories: [],
   selectedCategory: null,
   categoryDetail: null,
   lastResult: null,
+  logOpen: false,
 };
+
+// ---------------------------------------------------------------------
+// Tema
+// ---------------------------------------------------------------------
+
+function applyTheme() {
+  const theme = (state.settings && state.settings.theme) || "system";
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.setAttribute("data-theme", theme);
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+  }
+}
 
 // ---------------------------------------------------------------------
 // Sayfa geçişleri
@@ -67,8 +149,9 @@ const EDIT_SUBVIEWS = ["scan", "preview", "result"];
 function showPage(page) {
   qsa(".nav-row").forEach((r) => r.classList.toggle("active", r.dataset.page === page));
   qsa("main > .page").forEach((p) => p.classList.add("hidden"));
+  state.currentPage = page;
   if (page === "edit") {
-    showEditSubview(state.editSubview || "scan");
+    qs("#page-edit-" + state.editSubview).classList.remove("hidden");
   } else {
     qs("#page-" + page).classList.remove("hidden");
   }
@@ -79,7 +162,13 @@ function showPage(page) {
 
 function showEditSubview(sub) {
   state.editSubview = sub;
+  if (state.currentPage !== "edit") return;
   EDIT_SUBVIEWS.forEach((s) => qs("#page-edit-" + s).classList.toggle("hidden", s !== sub));
+}
+
+function goToEditSubview(sub) {
+  state.editSubview = sub;
+  showPage("edit");
 }
 
 // ---------------------------------------------------------------------
@@ -87,51 +176,81 @@ function showEditSubview(sub) {
 // ---------------------------------------------------------------------
 
 function renderFolderBar() {
-  qs("#folderPathText").textContent = state.folderPath || "Henüz bir klasör seçilmedi.";
+  const box = qs("#folderInfo");
+  const scan = state.scan;
+  const stats = scan && !scan.error
+    ? `${fileCountText(scan.totalCount)} · ${formatSize(scan.totalSize)}`
+    : "Henüz taranmadı.";
+  box.innerHTML = `
+    <span class="label">İzlenen klasör</span>
+    <span class="path mono" title="${esc(state.folderPath)}">${esc(state.folderPath) || "Henüz bir klasör seçilmedi."}</span>
+    <span class="stats">${stats}</span>
+  `;
 }
 
 function renderScanOptions() {
   const s = state.settings;
   qs("#optSubdirs").checked = !!s.includeSubdirs;
-  qs("#optPreserve").checked = !!s.preserveStructure;
   qs("#optSkipHidden").checked = !!s.skipHidden;
   qs("#optSkipHalf").checked = !!s.skipHalfDownloads;
+  qs("#optPreserveStructure").checked = !!s.preserveStructure;
 }
 
 async function saveScanOptionsFromUI() {
   state.settings.includeSubdirs = qs("#optSubdirs").checked;
-  state.settings.preserveStructure = qs("#optPreserve").checked;
   state.settings.skipHidden = qs("#optSkipHidden").checked;
   state.settings.skipHalfDownloads = qs("#optSkipHalf").checked;
+  state.settings.preserveStructure = qs("#optPreserveStructure").checked;
   state.settings = await App.SaveSettings(state.settings);
+  renderScanOptions();
+  renderSettingsCheckboxes();
+  await doScan();
 }
 
-function renderScanSummary() {
+function renderCategoryGrid() {
+  const grid = qs("#categoryGrid");
   const scan = state.scan;
-  const box = qs("#scanSummary");
-  const goRow = qs("#goPreviewRow");
-  if (!scan || scan.error || scan.totalCount === 0) {
-    box.classList.add("hidden");
-    goRow.hidden = true;
-    qs("#scanStatusText").textContent = scan && scan.error ? "Hata: " + scan.error : (scan ? "Taşınacak dosya bulunamadı." : "");
+  const groups = (scan && scan.groups) || [];
+  if (!groups.length) {
+    grid.innerHTML = `<div class="empty-note">${scan && scan.error ? "Hata: " + esc(scan.error) : "Henüz taranmadı. “Yeniden tara”ya tıkla."}</div>`;
     return;
   }
-  box.classList.remove("hidden");
-  goRow.hidden = false;
-  qs("#scanStatusText").textContent = "";
-  qs("#sumCount").textContent = fileCountText(scan.totalCount);
-  qs("#sumSize").textContent = formatSize(scan.totalSize);
-  qs("#sumSkipped").textContent = fileCountText(scan.skippedCount);
+  grid.innerHTML = groups.map((g) => {
+    const colorVar = categoryColorVarOf(g.Category);
+    const icon = CATEGORY_ICON[g.Category] || "others";
+    return `
+      <div class="category-card">
+        <div class="top-row">
+          <span class="icon-square" style="background:color-mix(in srgb, var(${colorVar}) 18%, transparent);color:var(${colorVar})">${iconHTML(icon)}</span>
+          <span class="count">${g.Count}</span>
+        </div>
+        <span class="name">${esc(categoryDisplayName(g.Category))}</span>
+        <span class="detail">${formatSize(g.Size)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderReadyBar() {
+  const scan = state.scan;
+  const total = scan && !scan.error ? scan.totalCount : 0;
+  qs("#readyTitle").textContent = `${fileCountText(total)} taşımaya hazır`;
+  qs("#btnGoPreview").disabled = !total;
+}
+
+function renderScanPage() {
+  renderFolderBar();
+  renderCategoryGrid();
+  renderReadyBar();
 }
 
 async function doScan() {
-  qs("#btnScan").disabled = true;
-  qs("#scanStatusText").textContent = "Taranıyor…";
+  qs("#btnRescan").disabled = true;
   try {
     state.scan = await App.Scan();
-    renderScanSummary();
+    renderScanPage();
   } finally {
-    qs("#btnScan").disabled = false;
+    qs("#btnRescan").disabled = false;
   }
 }
 
@@ -149,35 +268,42 @@ function filteredGroups() {
 }
 
 function renderPreview() {
-  const host = qs("#previewGroups");
+  const host = qs("#previewList");
   host.innerHTML = "";
   const groups = filteredGroups();
+  const root = state.scan ? state.scan.root : "";
+
+  if (!groups.length) {
+    host.innerHTML = '<div class="empty-note">Gösterilecek dosya yok.</div>';
+    return;
+  }
 
   for (const g of groups) {
     const allIncluded = g.Items.every((it) => it.Include);
     const someIncluded = g.Items.some((it) => it.Include);
     const open = !!state.expanded[g.Category];
+    const colorVar = categoryColorVarOf(g.Category);
 
     const wrap = document.createElement("div");
     wrap.className = "cat-group";
 
-    const colorVar = CATEGORY_COLOR_VAR[g.Category] || CATEGORY_COLOR_VAR.Others;
     const header = document.createElement("div");
     header.className = "cat-group-header";
     header.innerHTML = `
       <span class="chev ${open ? "open" : ""}">${iconHTML("chevron")}</span>
-      <input type="checkbox" class="group-check" ${allIncluded ? "checked" : ""} ${!allIncluded && someIncluded ? "data-indeterminate='1'" : ""}/>
+      <input type="checkbox" class="group-check" ${allIncluded ? "checked" : ""}/>
       <span class="icon-square" style="width:26px;height:26px;flex:0 0 26px;background:color-mix(in srgb, var(${colorVar}) 18%, transparent);color:var(${colorVar})">${iconHTML(CATEGORY_ICON[g.Category] || "others")}</span>
-      <span class="cat-group-title">${categoryDisplayName(g.Category)}</span>
-      <span class="cat-group-meta">${fileCountText(g.Count)} · ${formatSize(g.Size)}</span>
+      <span class="name">${esc(categoryDisplayName(g.Category))}</span>
+      <span class="meta">${fileCountText(g.Count)} · ${formatSize(g.Size)}</span>
+      <span class="target mono">${esc(g.Category)}/</span>
     `;
     const groupCheck = header.querySelector(".group-check");
-    if (groupCheck.dataset.indeterminate) groupCheck.indeterminate = true;
+    if (!allIncluded && someIncluded) groupCheck.indeterminate = true;
     groupCheck.addEventListener("click", (e) => e.stopPropagation());
     groupCheck.addEventListener("change", async () => {
       state.scan = await App.SetCategoryIncluded(g.Category, groupCheck.checked);
       renderPreview();
-      renderPreviewSkip();
+      renderPreviewSelectedTitle();
     });
     header.addEventListener("click", () => {
       state.expanded[g.Category] = !state.expanded[g.Category];
@@ -190,16 +316,18 @@ function renderPreview() {
       itemsHost.className = "cat-group-items";
       for (const item of g.Items) {
         const row = document.createElement("div");
-        row.className = "cat-item-row";
+        row.className = "cat-item-row" + (item.Include ? "" : " excluded");
         row.innerHTML = `
           <input type="checkbox" ${item.Include ? "checked" : ""}/>
-          <span class="relpath" title="${item.RelPath}">${item.RelPath}</span>
+          <span class="name" title="${esc(item.RelPath)}">${esc(item.RelPath)}</span>
           <span class="size">${formatSize(item.Size)}</span>
+          <span class="target mono">${esc(relDest(root, item.DestPath))}</span>
         `;
         const cb = row.querySelector("input");
         cb.addEventListener("change", async () => {
           state.scan = await App.SetItemIncluded(item.RelPath, cb.checked);
           renderPreview();
+          renderPreviewSelectedTitle();
         });
         itemsHost.appendChild(row);
       }
@@ -210,63 +338,86 @@ function renderPreview() {
   }
 }
 
-function renderPreviewSkip() {
-  const card = qs("#previewSkipCard");
+function renderPreviewSelectedTitle() {
   const scan = state.scan;
-  if (!scan || scan.skippedCount === 0) {
-    card.classList.add("hidden");
-    return;
+  const groups = (scan && scan.groups) || [];
+  let count = 0, size = 0;
+  for (const g of groups) {
+    for (const it of g.Items || []) {
+      if (it.Include) { count++; size += it.Size; }
+    }
   }
-  card.classList.remove("hidden");
-  card.innerHTML = `${iconHTML("eyeOff")} <span>${fileCountText(scan.skippedCount)} atlanacak (gizli/yarım indirme) · ${formatSize(scan.skippedSize)}</span>`;
+  let text = `${fileCountText(count)} · ${formatSize(size)} seçili`;
+  if (scan && scan.skippedCount > 0) {
+    text += ` · ${fileCountText(scan.skippedCount)} atlanacak (gizli/yarım indirme)`;
+  }
+  qs("#previewSelectedTitle").textContent = text;
+  qs("#btnMove").disabled = count === 0;
 }
 
 // ---------------------------------------------------------------------
 // Düzenle: Sonuç
 // ---------------------------------------------------------------------
 
-function renderResultMoving(progress) {
-  qs("#resultMoving").classList.remove("hidden");
-  qs("#resultDone").classList.add("hidden");
-  if (progress) {
-    const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
-    qs("#resultProgressFill").style.width = pct + "%";
-    qs("#resultProgressText").textContent = `${progress.done} / ${progress.total}`;
-    qs("#resultCurrentFile").textContent = progress.relPath || "";
-  }
+function renderResultProgress(done, total, relPath) {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  qs("#resultProgressFill").style.width = pct + "%";
+  qs("#resultCountLine").textContent = `${done} / ${total} taşınıyor…`;
+  qs("#resultSizeLine").textContent = "";
+  qs("#resultCurrentFile").textContent = relPath || "";
 }
 
 function renderResultDone(result) {
-  qs("#resultMoving").classList.add("hidden");
-  qs("#resultDone").classList.remove("hidden");
-  qs("#resultHeadline").textContent = `${result.Moved} dosya taşındı`;
-  const parts = [];
-  if (result.Errors > 0) parts.push(`${result.Errors} hata`);
-  if (result.Skipped > 0) parts.push(`${result.Skipped} atlandı (${formatSize(result.SkippedSize)})`);
-  qs("#resultSub").textContent = parts.join(" · ");
+  qs("#resultSubtitle").textContent = `${result.Root || ""}`;
+  qs("#resultCountLine").textContent = `${result.Moved} dosya taşındı`;
+  qs("#resultSizeLine").textContent = formatSize(result.MovedSize);
+  qs("#resultProgressFill").style.width = "100%";
+  qs("#resultCurrentFile").textContent = "";
 
-  const renamedHost = qs("#resultRenamed");
-  renamedHost.innerHTML = "";
-  if (result.Renamed && result.Renamed.length > 0) {
-    const title = document.createElement("div");
-    title.className = "muted";
-    title.style.marginTop = "10px";
-    title.textContent = "Hedefte aynı isim olduğu için yeniden adlandırılanlar:";
-    renamedHost.appendChild(title);
-    for (const r of result.Renamed) {
-      const row = document.createElement("div");
-      row.className = "mono";
-      row.style.fontSize = "11.5px";
-      row.style.color = "var(--muted)";
-      row.textContent = `${r.RelOriginal} → ${r.RelFinal}`;
-      renamedHost.appendChild(row);
-    }
-  }
+  const stats = [
+    { label: "Taşınan", num: result.Moved },
+    { label: "Hata", num: result.Errors || 0 },
+    { label: "Atlanan", num: result.Skipped || 0 },
+    { label: "Yeniden adlandırılan", num: (result.Renamed || []).length },
+  ];
+  qs("#resultStatGrid").innerHTML = stats.map((s) => `
+    <div class="stat-card"><span class="num">${s.num}</span><span class="label">${s.label}</span></div>
+  `).join("");
+
+  const renamedCard = qs("#resultRenamedCard");
+  const renamed = result.Renamed || [];
+  renamedCard.classList.toggle("hidden", renamed.length === 0);
+  qs("#resultRenamedList").innerHTML = renamed.map((r) => `
+    <div class="renamed-row">
+      <span title="${esc(r.RelOriginal)}">${esc(r.RelOriginal)}</span>
+      <span class="arrow">${iconHTML("arrowRight")}</span>
+      <span class="new-name" title="${esc(r.RelFinal)}">${esc(r.RelFinal)}</span>
+    </div>
+  `).join("");
+
+  const seconds = (result.Duration || 0) / 1e9;
+  qs("#resultFooterNote").textContent = `${seconds.toFixed(1).replace(".", ",")} sn · ${state.logPath || ""}`;
+}
+
+async function renderLogPane() {
+  const lines = (await App.GetLog()) || [];
+  qs("#logPane").textContent = lines.length ? lines.join("\n") : "Henüz kayıt yok.";
+}
+
+function setLogOpen(open) {
+  state.logOpen = open;
+  qs("#logPane").classList.toggle("hidden", !open);
+  qs("#logChev").style.transform = open ? "rotate(90deg)" : "";
+  if (open) renderLogPane();
 }
 
 async function doMove() {
-  showEditSubview("result");
-  renderResultMoving({ done: 0, total: 1, relPath: "" });
+  goToEditSubview("result");
+  qs("#resultRenamedCard").classList.add("hidden");
+  qs("#resultStatGrid").innerHTML = "";
+  qs("#resultFooterNote").textContent = "";
+  renderResultProgress(0, 1, "");
+  setLogOpen(false);
   try {
     const result = await App.Move();
     state.lastResult = result;
@@ -274,7 +425,7 @@ async function doMove() {
     showToast(`${result.Moved} dosya taşındı.`);
   } catch (e) {
     showToast("Taşıma hatası: " + e);
-    showEditSubview("preview");
+    goToEditSubview("preview");
   }
 }
 
@@ -283,117 +434,168 @@ async function doMove() {
 // ---------------------------------------------------------------------
 
 async function renderCategoriesPage() {
-  state.categories = await App.GetState().then((s) => s.categories);
-  const list = qs("#categoriesList");
-  list.innerHTML = "";
-  for (const folder of state.categories) {
-    const row = document.createElement("div");
-    row.className = "category-list-item" + (state.selectedCategory === folder ? " active" : "");
-    const colorVar = CATEGORY_COLOR_VAR[folder] || CATEGORY_COLOR_VAR.Others;
-    row.innerHTML = `<span class="dot" style="background:var(${colorVar})"></span><span>${categoryDisplayName(folder)}</span>`;
-    row.addEventListener("click", () => selectCategory(folder));
-    list.appendChild(row);
-  }
-  if (state.selectedCategory) {
+  state.categories = (await App.GetCategories()) || [];
+  renderCategoriesList();
+  if (state.selectedCategory && state.categories.some((c) => c.Folder === state.selectedCategory)) {
     await selectCategory(state.selectedCategory);
   } else if (state.categories.length > 0) {
-    await selectCategory(state.categories[0]);
+    await selectCategory(state.categories[0].Folder);
+  } else {
+    state.categoryDetail = null;
+    renderCategoryDetail();
   }
+}
+
+function renderCategoriesList() {
+  const list = qs("#categoriesList");
+  const rows = state.categories.map((item) => {
+    const colorVar = categoryColorVar(item.ColorIndex);
+    const icon = CATEGORY_ICON[item.Folder] || "others";
+    const active = state.selectedCategory === item.Folder;
+    return `
+      <button class="category-list-item ${active ? "active" : ""}" data-folder="${esc(item.Folder)}">
+        <span class="icon-square" style="background:color-mix(in srgb, var(${colorVar}) 18%, transparent);color:var(${colorVar})">${iconHTML(icon)}</span>
+        <span class="name">${esc(item.DisplayName)}</span>
+        <span class="count">${item.Count}</span>
+      </button>
+    `;
+  }).join("");
+  list.innerHTML = rows + `<button class="add-category-btn" id="btnNewCategory">${iconHTML("plus")}<span>Yeni kategori</span></button>`;
+
+  qsa(".category-list-item", list).forEach((row) => {
+    row.addEventListener("click", () => selectCategory(row.dataset.folder));
+  });
+  qs("#btnNewCategory", list).addEventListener("click", async () => {
+    const name = await App.CreateCategory();
+    state.selectedCategory = name;
+    state.categoryDetail = await App.GetCategoryDetail(name);
+    renderCategoryDetail();
+  });
 }
 
 async function selectCategory(folder) {
   state.selectedCategory = folder;
-  qsa(".category-list-item", qs("#categoriesList")).forEach((row, i) => {
-    row.classList.toggle("active", state.categories[i] === folder);
+  qsa(".category-list-item", qs("#categoriesList")).forEach((row) => {
+    row.classList.toggle("active", row.dataset.folder === folder);
   });
-  const detail = await App.GetCategoryDetail(folder);
-  state.categoryDetail = detail;
+  state.categoryDetail = await App.GetCategoryDetail(folder);
   renderCategoryDetail();
 }
 
 function renderCategoryDetail() {
   const d = state.categoryDetail;
   const host = qs("#categoryDetail");
-  if (!d) { host.innerHTML = '<div class="muted">Soldan bir kategori seçin.</div>'; return; }
-
-  host.innerHTML = "";
-
-  const nameRow = document.createElement("div");
-  nameRow.className = "row gap-8";
-  nameRow.style.marginBottom = "14px";
-  nameRow.innerHTML = `
-    <input type="text" id="catFolderName" value="${d.Folder}" ${d.IsOthers ? "disabled" : ""} style="flex:1;font-weight:600" />
-    ${!d.IsOthers ? '<button class="btn" id="btnRenameCat">Kaydet</button>' : ""}
-    ${!d.IsOthers && !d.IsBuiltin ? '<button class="btn btn-danger-text" id="btnDeleteCat">Sil</button>' : ""}
-    ${d.IsBuiltin ? '<button class="btn" id="btnResetCat">Varsayılana dön</button>' : ""}
-  `;
-  host.appendChild(nameRow);
-
-  const extTitle = document.createElement("div");
-  extTitle.className = "muted";
-  extTitle.style.marginBottom = "8px";
-  extTitle.textContent = "Uzantılar";
-  host.appendChild(extTitle);
-
-  const chipRow = document.createElement("div");
-  chipRow.className = "row gap-8";
-  chipRow.style.flexWrap = "wrap";
-  for (const ext of d.Extensions || []) {
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    chip.innerHTML = `${ext}${!d.IsOthers ? "<button data-ext='" + ext + "'>×</button>" : ""}`;
-    chipRow.appendChild(chip);
+  if (!d) {
+    host.innerHTML = '<div class="muted">Soldan bir kategori seçin ya da yeni kategori ekleyin.</div>';
+    return;
   }
-  host.appendChild(chipRow);
 
-  if (!d.IsOthers) {
-    const addRow = document.createElement("div");
-    addRow.className = "ext-input-row";
-    addRow.innerHTML = `<input type="text" id="newExtInput" placeholder=".örnek" /><button class="btn" id="btnAddExt">Ekle</button>`;
-    host.appendChild(addRow);
+  const extGroupHTML = d.IsOthers
+    ? `<span class="muted">"Diğer" kategorisi, hiçbir kategoriye uymayan tüm dosyaları toplar; uzantı eklenemez.</span>`
+    : `
+      <span class="label">Uzantılar</span>
+      <div class="ext-chips" id="catExtChips">
+        ${(d.Extensions || []).map((ext) => `<span class="chip chip-ext">${esc(ext)}<button data-ext="${esc(ext)}">×</button></span>`).join("") || '<span class="muted" style="font-size:13px">Henüz uzantı eklenmedi.</span>'}
+      </div>
+      <div class="ext-add-row">
+        <input type="text" id="newExtInput" class="mono" placeholder=".örnek" />
+        <button class="btn-secondary" id="btnAddExt">Ekle</button>
+      </div>
+    `;
 
-    qs("#btnAddExt", host).addEventListener("click", async () => {
+  host.innerHTML = `
+    <div class="field-grid">
+      <div class="field">
+        <label>Görünen ad</label>
+        <input type="text" id="catDisplayName" value="${esc(d.DisplayName)}" />
+      </div>
+      <div class="field">
+        <label>Hedef klasör adı</label>
+        <input type="text" id="catFolderName" class="mono" value="${esc(d.Folder)}" ${d.IsOthers ? "disabled" : ""} />
+      </div>
+    </div>
+    <div class="color-group">
+      <span class="label">Renk</span>
+      <div class="color-swatches" id="catColorSwatches">
+        ${PRESET_COLOR_VAR.map((v, idx) => `
+          <button class="color-swatch ${idx === d.ColorIndex ? "selected" : ""}" data-idx="${idx}"
+            style="background:var(${v});${idx === d.ColorIndex ? "--swatch-ring:var(" + v + ")" : ""}"></button>
+        `).join("")}
+      </div>
+    </div>
+    <div class="ext-group">
+      ${extGroupHTML}
+    </div>
+    <div class="category-actions">
+      <button class="btn-primary" id="btnSaveCat">Kaydet</button>
+      <span class="grow"></span>
+      ${!d.IsOthers && !d.IsBuiltin ? '<button class="btn-danger-text" id="btnDeleteCat">Sil</button>' : ""}
+      ${d.IsBuiltin ? '<button class="btn-secondary" id="btnResetCat">Varsayılana dön</button>' : ""}
+    </div>
+  `;
+
+  qs("#btnSaveCat", host).addEventListener("click", async () => {
+    const newFolder = qs("#catFolderName", host).value.trim();
+    const newName = qs("#catDisplayName", host).value.trim();
+    state.categoryDetail = await App.SaveCategoryFields(d.Folder, newFolder || d.Folder, newName);
+    state.selectedCategory = state.categoryDetail.Folder;
+    state.categories = await App.GetCategories();
+    renderCategoriesList();
+    renderCategoryDetail();
+    showToast("Kategori kaydedildi.");
+  });
+
+  qsa(".color-swatch", host).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      state.categoryDetail = await App.SetCategoryColor(d.Folder, parseInt(btn.dataset.idx, 10));
+      state.categories = await App.GetCategories();
+      renderCategoriesList();
+      renderCategoryDetail();
+    });
+  });
+
+  const addExtBtn = qs("#btnAddExt", host);
+  if (addExtBtn) {
+    addExtBtn.addEventListener("click", async () => {
       const input = qs("#newExtInput", host);
       const ext = input.value.trim();
       if (!ext) return;
       try {
         state.categoryDetail = await App.AddExtension(d.Folder, ext);
+        state.categories = await App.GetCategories();
+        renderCategoriesList();
         renderCategoryDetail();
       } catch (e) {
         showToast(String(e));
       }
     });
-
-    qsa("button[data-ext]", chipRow).forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await App.RemoveExtension(btn.dataset.ext);
-        state.categoryDetail = await App.GetCategoryDetail(d.Folder);
-        renderCategoryDetail();
-      });
-    });
   }
-
-  const renameBtn = qs("#btnRenameCat", host);
-  if (renameBtn) {
-    renameBtn.addEventListener("click", async () => {
-      const newName = qs("#catFolderName", host).value.trim();
-      state.categories = await App.RenameCategory(d.Folder, newName);
-      state.selectedCategory = newName || d.Folder;
-      renderCategoriesPage();
+  qsa("button[data-ext]", host).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await App.RemoveExtension(btn.dataset.ext);
+      state.categoryDetail = await App.GetCategoryDetail(d.Folder);
+      state.categories = await App.GetCategories();
+      renderCategoriesList();
+      renderCategoryDetail();
     });
-  }
+  });
+
   const deleteBtn = qs("#btnDeleteCat", host);
   if (deleteBtn) {
     deleteBtn.addEventListener("click", async () => {
       state.categories = await App.DeleteCategory(d.Folder);
       state.selectedCategory = null;
-      renderCategoriesPage();
+      renderCategoriesList();
+      if (state.categories.length > 0) await selectCategory(state.categories[0].Folder);
+      else { state.categoryDetail = null; renderCategoryDetail(); }
     });
   }
   const resetBtn = qs("#btnResetCat", host);
   if (resetBtn) {
     resetBtn.addEventListener("click", async () => {
       state.categoryDetail = await App.ResetCategoryToDefault(d.Folder);
+      state.categories = await App.GetCategories();
+      renderCategoriesList();
       renderCategoryDetail();
     });
   }
@@ -405,27 +607,32 @@ function renderCategoryDetail() {
 
 async function renderHistoryPage() {
   const batches = (await App.GetHistory()) || [];
-  const host = qs("#historyList");
-  host.innerHTML = "";
+  const host = qs("#historyCard");
   if (batches.length === 0) {
-    host.innerHTML = '<div class="muted" style="padding:16px">Henüz hiçbir taşıma yapılmadı.</div>';
+    host.innerHTML = '<div class="history-empty">Henüz hiçbir taşıma yapılmadı.</div>';
     return;
   }
-  batches.slice().reverse().forEach((batch) => {
-    const idx = batches.indexOf(batch);
-    const row = document.createElement("div");
-    row.className = "history-row";
+  const rows = batches.map((batch, idx) => ({ batch, idx })).reverse();
+  host.innerHTML = rows.map(({ batch, idx }) => {
     const when = new Date(batch.time).toLocaleString("tr-TR");
     const sourceLabel = batch.source === "auto" ? "Otomatik" : "Manuel";
-    row.innerHTML = `
-      <div class="meta">
-        <div class="time">${when} · ${sourceLabel}</div>
-        <div class="detail">${fileCountText((batch.entries || []).length)} · ${batch.root}</div>
+    const n = (batch.entries || []).length;
+    const colorVar = "--primary";
+    return `
+      <div class="history-row">
+        <span class="icon-square" style="background:var(--primary-tint);color:var(${colorVar})">${iconHTML("folderTick")}</span>
+        <div class="meta">
+          <span class="title">${fileCountText(n)} · ${sourceLabel}</span>
+          <span class="detail" title="${esc(batch.root)}">${esc(batch.root)}</span>
+        </div>
+        <span class="time">${esc(when)}</span>
+        ${batch.undone
+          ? '<span class="history-undone-badge">Geri alındı</span>'
+          : `<button class="btn-secondary" data-idx="${idx}">Geri al</button>`}
       </div>
-      ${batch.undone ? '<span class="badge undone">Geri alındı</span>' : '<button class="btn" data-idx="' + idx + '">Geri al</button>'}
     `;
-    host.appendChild(row);
-  });
+  }).join("");
+
   qsa("button[data-idx]", host).forEach((btn) => {
     btn.addEventListener("click", async () => {
       const idx = parseInt(btn.dataset.idx, 10);
@@ -448,51 +655,108 @@ function setToggle(el, on) {
   el.classList.toggle("on", !!on);
 }
 
-function renderSettingsPage() {
+function renderSettingsCheckboxes() {
   const s = state.settings;
-  setToggle(qs("#setStartWithWindows"), s.startWithWindows);
-  setToggle(qs("#setAutoScan"), s.autoScanOnStartup);
-  setToggle(qs("#setWarnMissing"), s.warnIfFolderMissing);
-  setToggle(qs("#setAutoWatch"), s.autoWatch);
-  setToggle(qs("#setWatchTopLevel"), s.watchTopLevelOnly);
-  qs("#setWatchDelay").value = String(s.watchDelaySeconds);
-  setToggle(qs("#setNotify"), s.notifyOnMove);
-  setToggle(qs("#setSkipHidden"), s.skipHidden);
-  setToggle(qs("#setSkipHalf"), s.skipHalfDownloads);
-  qs("#setHistoryLimit").value = String(s.maxHistoryBatches);
-  renderExtraSkipChips();
+  qs("#optNotifyOnMove").checked = !!s.notifyOnMove;
+  qs("#optWatchTopOnly").checked = !!s.watchTopLevelOnly;
+  qs("#optAutoScanOnStartup").checked = !!s.autoScanOnStartup;
+  qs("#optIncludeSubdirsSettings").checked = !!s.includeSubdirs;
+  qs("#optSkipHiddenSettings").checked = !!s.skipHidden;
+  qs("#optWarnIfFolderMissing").checked = !!s.warnIfFolderMissing;
+}
+
+function renderThemePills() {
+  const pills = [
+    { value: "system", label: "Sistem" },
+    { value: "light", label: "Açık" },
+    { value: "dark", label: "Koyu" },
+  ];
+  const current = state.settings.theme || "system";
+  qs("#themePills").innerHTML = pills.map((p) => `
+    <button class="pill-radio ${p.value === current ? "selected" : ""}" data-theme="${p.value}">${esc(p.label)}</button>
+  `).join("");
+  qsa(".pill-radio", qs("#themePills")).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await saveSetting((s) => { s.theme = btn.dataset.theme; });
+      applyTheme();
+      renderThemePills();
+    });
+  });
 }
 
 function renderExtraSkipChips() {
   const host = qs("#extraSkipChips");
-  host.innerHTML = "";
-  for (const ext of state.settings.extraSkipExts || []) {
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    chip.innerHTML = `${ext}<button data-ext="${ext}">×</button>`;
-    host.appendChild(chip);
-  }
+  const exts = state.settings.extraSkipExts || [];
+  host.innerHTML = exts.map((ext) => `
+    <span class="chip chip-skip">${esc(ext)}<button data-ext="${esc(ext)}">×</button></span>
+  `).join("") + `<input type="text" id="newExtraSkipInput" class="mono" placeholder=".örnek" style="width:90px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:15px;background:var(--surface);color:var(--text)" />`;
+
   qsa("button[data-ext]", host).forEach((btn) => {
     btn.addEventListener("click", async () => {
-      state.settings.extraSkipExts = (state.settings.extraSkipExts || []).filter((e) => e !== btn.dataset.ext);
-      state.settings = await App.SaveSettings(state.settings);
+      await saveSetting((s) => {
+        s.extraSkipExts = (s.extraSkipExts || []).filter((e) => e !== btn.dataset.ext);
+      });
       renderExtraSkipChips();
     });
   });
+  const input = qs("#newExtraSkipInput", host);
+  input.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    const ext = input.value.trim();
+    if (!ext) return;
+    await saveSetting((s) => {
+      s.extraSkipExts = s.extraSkipExts || [];
+      if (!s.extraSkipExts.includes(ext)) s.extraSkipExts.push(ext);
+    });
+    renderExtraSkipChips();
+  });
+}
+
+function renderSettingsPage() {
+  const s = state.settings;
+  setToggle(qs("#toggleStartWithWindows"), s.startWithWindows);
+  setToggle(qs("#toggleAutoWatch"), s.autoWatch);
+  qs("#selWatchDelay").value = String(s.watchDelaySeconds);
+  qs("#selHistoryLimit").value = String(s.maxHistoryBatches);
+  renderSettingsCheckboxes();
+  renderThemePills();
+  qs("#settingsFolderPath").textContent = state.folderPath || "Henüz bir klasör seçilmedi.";
+  qs("#settingsLogPath").textContent = state.logPath || "";
+  renderExtraSkipChips();
 }
 
 async function saveSetting(mutator) {
   mutator(state.settings);
   state.settings = await App.SaveSettings(state.settings);
+  applyTheme();
 }
 
-function wireToggle(id, key) {
+function wireToggle(id, key, afterSave) {
   const el = qs(id);
   el.addEventListener("click", async () => {
     const on = !el.classList.contains("on");
     setToggle(el, on);
     await saveSetting((s) => { s[key] = on; });
+    if (afterSave) afterSave();
   });
+}
+
+// ---------------------------------------------------------------------
+// Klasör değiştirme (ortak akış)
+// ---------------------------------------------------------------------
+
+async function applyNewFolder(path, { persistAsDefault } = {}) {
+  if (!path) return;
+  state.scan = await App.SetFolder(path);
+  state.folderPath = state.scan.folderPath;
+  if (persistAsDefault) {
+    state.settings.defaultDir = path;
+    state.settings = await App.SaveSettings(state.settings);
+  }
+  renderScanPage();
+  if (state.currentPage === "settings") {
+    qs("#settingsFolderPath").textContent = state.folderPath;
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -500,7 +764,7 @@ function wireToggle(id, key) {
 // ---------------------------------------------------------------------
 
 function showFolderMissing(path) {
-  qs("#folderMissingText").textContent = `"${path}" artık mevcut değil.`;
+  qs("#folderMissingPath").textContent = path;
   qs("#folderMissingOverlay").classList.remove("hidden");
 }
 function hideFolderMissing() {
@@ -513,14 +777,18 @@ function hideFolderMissing() {
 
 function wireRuntimeEvents() {
   window.runtime.EventsOn("move-progress", (p) => {
-    if (state.editSubview === "result") renderResultMoving(p);
+    if (state.currentPage === "edit" && state.editSubview === "result") {
+      renderResultProgress(p.done, p.total, p.relPath);
+    }
   });
   window.runtime.EventsOn("folder-missing", (path) => showFolderMissing(path));
   window.runtime.EventsOn("auto-move", async () => {
-    if (state.editSubview === "scan") await doScan();
+    if (state.currentPage === "edit" && state.editSubview === "scan") await doScan();
+    else state.scanStale = true;
   });
   window.runtime.EventsOn("rescan-needed", async () => {
-    if (state.editSubview === "scan") await doScan();
+    if (state.currentPage === "edit" && state.editSubview === "scan") await doScan();
+    else state.scanStale = true;
   });
   window.runtime.EventsOn("notify", (payload) => {
     showToast(payload.title + (payload.body ? " · " + payload.body : ""));
@@ -532,46 +800,61 @@ function wireRuntimeEvents() {
 // ---------------------------------------------------------------------
 
 function renderStaticIcons() {
-  qs("#brandIcon").innerHTML = iconHTML("folder");
-  qs('.nav-row[data-page="edit"] .nav-ico').innerHTML = iconHTML("edit");
-  qs('.nav-row[data-page="categories"] .nav-ico').innerHTML = iconHTML("tag");
-  qs('.nav-row[data-page="history"] .nav-ico').innerHTML = iconHTML("history");
-  qs('.nav-row[data-page="settings"] .nav-ico').innerHTML = iconHTML("settings");
-  qs(".search-ico").innerHTML = iconHTML("search");
+  qs("#brandIcon").innerHTML = iconHTML("folderTick");
+  qs("#navEdit").innerHTML = iconHTML("edit") + "<span>Düzenle</span>";
+  qs("#navCategories").innerHTML = iconHTML("tag") + "<span>Kategoriler</span>";
+  qs("#navHistory").innerHTML = iconHTML("history") + "<span>Geçmiş</span>";
+  qs("#navSettings").innerHTML = iconHTML("settings") + "<span>Ayarlar</span>";
+
+  qs("#btnRescan").innerHTML = iconHTML("refresh") + "<span>Yeniden tara</span>";
+  qs("#folderIconBox").innerHTML = iconHTML("folder");
+  qs("#btnChangeFolder").innerHTML = "<span>Değiştir</span>";
+  qs("#btnGoPreview").innerHTML = "<span>Önizlemeye geç</span>" + iconHTML("arrowRight");
+
+  qs("#searchIcon").innerHTML = iconHTML("search");
+  qs("#btnMove").innerHTML = iconHTML("folderTick") + "<span>Taşı</span>";
+
+  qs("#resultIconBox").innerHTML = iconHTML("check");
+  qs("#logChev").innerHTML = iconHTML("chevron");
+  qs("#btnUndoResult").innerHTML = iconHTML("undo") + "<span>Geri al</span>";
+  qs("#btnOpenResultFolder").innerHTML = iconHTML("externalLink") + "<span>Klasörü aç</span>";
+
+  qs("#btnImportCats").innerHTML = iconHTML("externalLink") + "<span>İçe aktar</span>";
+  qs("#btnExportCats").innerHTML = iconHTML("externalLink") + "<span>Dışa aktar</span>";
+
+  qs("#btnOpenLogHistory").innerHTML = iconHTML("externalLink") + "<span>Kayıt dosyasını aç</span>";
+
+  qs("#infoIcon").innerHTML = iconHTML("info");
+  qs("#folderMissingIcon").innerHTML = iconHTML("alertTriangle");
 }
 
 function wireStaticEvents() {
   qsa(".nav-row").forEach((row) => row.addEventListener("click", () => showPage(row.dataset.page)));
 
   qs("#optSubdirs").addEventListener("change", saveScanOptionsFromUI);
-  qs("#optPreserve").addEventListener("change", saveScanOptionsFromUI);
   qs("#optSkipHidden").addEventListener("change", saveScanOptionsFromUI);
   qs("#optSkipHalf").addEventListener("change", saveScanOptionsFromUI);
+  qs("#optPreserveStructure").addEventListener("change", saveScanOptionsFromUI);
 
-  qs("#btnUseDownloads").addEventListener("click", async () => {
-    const path = await App.UseDownloads();
-    if (path) { state.folderPath = path; renderFolderBar(); await doScan(); }
-  });
-  qs("#btnChooseFolder").addEventListener("click", async () => {
+  qs("#btnRescan").addEventListener("click", doScan);
+  qs("#btnChangeFolder").addEventListener("click", async () => {
     const path = await App.PickFolder();
-    if (path) {
-      state.scan = await App.SetFolder(path);
-      state.folderPath = state.scan.folderPath;
-      renderFolderBar();
-      renderScanSummary();
-    }
+    await applyNewFolder(path, { persistAsDefault: true });
   });
-  qs("#btnScan").addEventListener("click", doScan);
   qs("#btnGoPreview").addEventListener("click", () => {
-    showEditSubview("preview");
+    goToEditSubview("preview");
     renderPreview();
-    renderPreviewSkip();
+    renderPreviewSelectedTitle();
   });
   qs("#previewSearch").addEventListener("input", (e) => {
     state.previewSearch = e.target.value;
     renderPreview();
   });
-  qs("#btnBackToScan").addEventListener("click", () => showEditSubview("scan"));
+  qs("#btnRulesLink").addEventListener("click", () => showPage("categories"));
+  qs("#btnBackToScan").addEventListener("click", () => {
+    goToEditSubview("scan");
+    renderScanPage();
+  });
   qs("#btnMove").addEventListener("click", doMove);
   qs("#btnUndoResult").addEventListener("click", async () => {
     try {
@@ -581,62 +864,58 @@ function wireStaticEvents() {
       showToast("Geri alma hatası: " + e);
     }
   });
-  qs("#btnBackToEdit").addEventListener("click", async () => {
-    showEditSubview("scan");
+  qs("#btnOpenResultFolder").addEventListener("click", () => {
+    App.OpenFolder((state.lastResult && state.lastResult.Root) || state.folderPath);
+  });
+  qs("#btnResultDone").addEventListener("click", async () => {
+    goToEditSubview("scan");
     await doScan();
   });
+  qs("#btnToggleLog").addEventListener("click", () => setLogOpen(!state.logOpen));
 
-  qs("#btnNewCategory").addEventListener("click", async () => {
-    const name = await App.CreateCategory();
-    state.selectedCategory = name;
-    await selectCategory(name);
-  });
   qs("#btnImportCats").addEventListener("click", async () => {
     state.categories = await App.ImportCategories();
-    renderCategoriesPage();
+    renderCategoriesList();
   });
   qs("#btnExportCats").addEventListener("click", () => App.ExportCategories());
 
-  wireToggle("#setStartWithWindows", "startWithWindows");
-  wireToggle("#setAutoScan", "autoScanOnStartup");
-  wireToggle("#setWarnMissing", "warnIfFolderMissing");
-  wireToggle("#setAutoWatch", "autoWatch");
-  wireToggle("#setWatchTopLevel", "watchTopLevelOnly");
-  wireToggle("#setNotify", "notifyOnMove");
-  wireToggle("#setSkipHidden", "skipHidden");
-  wireToggle("#setSkipHalf", "skipHalfDownloads");
+  qs("#btnOpenLogHistory").addEventListener("click", () => App.OpenLogFile());
 
-  qs("#setWatchDelay").addEventListener("change", (e) => saveSetting((s) => { s.watchDelaySeconds = parseInt(e.target.value, 10); }));
-  qs("#setHistoryLimit").addEventListener("change", (e) => saveSetting((s) => { s.maxHistoryBatches = parseInt(e.target.value, 10); }));
+  wireToggle("#toggleStartWithWindows", "startWithWindows");
+  wireToggle("#toggleAutoWatch", "autoWatch", () => renderSettingsCheckboxes());
 
-  qs("#btnAddExtraSkip").addEventListener("click", async () => {
-    const input = qs("#extraSkipInput");
-    const ext = input.value.trim();
-    if (!ext) return;
-    input.value = "";
-    await saveSetting((s) => {
-      s.extraSkipExts = s.extraSkipExts || [];
-      if (!s.extraSkipExts.includes(ext)) s.extraSkipExts.push(ext);
-    });
-    renderExtraSkipChips();
+  qs("#optNotifyOnMove").addEventListener("change", (e) => saveSetting((s) => { s.notifyOnMove = e.target.checked; }));
+  qs("#optWatchTopOnly").addEventListener("change", (e) => saveSetting((s) => { s.watchTopLevelOnly = e.target.checked; }));
+  qs("#optAutoScanOnStartup").addEventListener("change", (e) => saveSetting((s) => { s.autoScanOnStartup = e.target.checked; }));
+  qs("#optIncludeSubdirsSettings").addEventListener("change", (e) => saveSetting((s) => { s.includeSubdirs = e.target.checked; }).then(renderScanOptions));
+  qs("#optSkipHiddenSettings").addEventListener("change", (e) => saveSetting((s) => { s.skipHidden = e.target.checked; }).then(renderScanOptions));
+  qs("#optWarnIfFolderMissing").addEventListener("change", (e) => saveSetting((s) => { s.warnIfFolderMissing = e.target.checked; }));
+
+  qs("#selWatchDelay").addEventListener("change", (e) => saveSetting((s) => { s.watchDelaySeconds = parseInt(e.target.value, 10); }));
+  qs("#selHistoryLimit").addEventListener("change", (e) => saveSetting((s) => { s.maxHistoryBatches = parseInt(e.target.value, 10); }));
+
+  qs("#btnSettingsChangeFolder").addEventListener("click", async () => {
+    const path = await App.PickFolder();
+    await applyNewFolder(path, { persistAsDefault: true });
   });
+  qs("#btnOpenLogSettings").addEventListener("click", () => App.OpenLogFile());
 
-  qs("#btnOpenLog").addEventListener("click", () => App.OpenLogFile());
-
-  qs("#btnFolderMissingOk").addEventListener("click", hideFolderMissing);
-  qs("#btnFolderMissingChoose").addEventListener("click", async () => {
+  qs("#btnUseDownloadsFallback").addEventListener("click", async () => {
+    hideFolderMissing();
+    const path = await App.UseDownloads();
+    await applyNewFolder(path, { persistAsDefault: true });
+  });
+  qs("#btnPickFolderFallback").addEventListener("click", async () => {
     hideFolderMissing();
     const path = await App.PickFolder();
-    if (path) {
-      state.scan = await App.SetFolder(path);
-      state.folderPath = state.scan.folderPath;
-      renderFolderBar();
-      renderScanSummary();
-    }
+    await applyNewFolder(path, { persistAsDefault: true });
   });
 }
 
 async function init() {
+  await waitForWails();
+  App = window.go.main.App;
+
   renderStaticIcons();
   wireStaticEvents();
   wireRuntimeEvents();
@@ -644,9 +923,13 @@ async function init() {
   const s = await App.GetState();
   state.settings = s.settings;
   state.folderPath = s.folderPath;
+  state.logPath = s.logPath;
 
-  renderFolderBar();
+  applyTheme();
   renderScanOptions();
+  renderFolderBar();
+  renderCategoryGrid();
+  renderReadyBar();
   showPage("edit");
 
   if (state.folderPath && state.settings.autoScanOnStartup) {
@@ -654,4 +937,11 @@ async function init() {
   }
 }
 
-window.addEventListener("DOMContentLoaded", init);
+window.addEventListener("DOMContentLoaded", () => {
+  init().catch((err) => {
+    console.error(err);
+    showToast("Başlatma hatası: " + (err && err.message ? err.message : String(err)));
+  });
+});
+window.addEventListener("error", (e) => console.error(e.message));
+window.addEventListener("unhandledrejection", (e) => console.error(e.reason));
