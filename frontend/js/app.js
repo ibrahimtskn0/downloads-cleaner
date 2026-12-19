@@ -436,10 +436,10 @@ async function doMove() {
 async function renderCategoriesPage() {
   state.categories = (await App.GetCategories()) || [];
   renderCategoriesList();
-  if (state.selectedCategory && state.categories.some((c) => c.Folder === state.selectedCategory)) {
+  if (state.selectedCategory && state.categories.some((c) => c.folder === state.selectedCategory)) {
     await selectCategory(state.selectedCategory);
   } else if (state.categories.length > 0) {
-    await selectCategory(state.categories[0].Folder);
+    await selectCategory(state.categories[0].folder);
   } else {
     state.categoryDetail = null;
     renderCategoryDetail();
@@ -449,14 +449,14 @@ async function renderCategoriesPage() {
 function renderCategoriesList() {
   const list = qs("#categoriesList");
   const rows = state.categories.map((item) => {
-    const colorVar = categoryColorVar(item.ColorIndex);
-    const icon = CATEGORY_ICON[item.Folder] || "others";
-    const active = state.selectedCategory === item.Folder;
+    const colorVar = categoryColorVar(item.colorIndex);
+    const icon = CATEGORY_ICON[item.folder] || "others";
+    const active = state.selectedCategory === item.folder;
     return `
-      <button class="category-list-item ${active ? "active" : ""}" data-folder="${esc(item.Folder)}">
+      <button class="category-list-item ${active ? "active" : ""}" data-folder="${esc(item.folder)}">
         <span class="icon-square" style="background:color-mix(in srgb, var(${colorVar}) 18%, transparent);color:var(${colorVar})">${iconHTML(icon)}</span>
-        <span class="name">${esc(item.DisplayName)}</span>
-        <span class="count">${item.Count}</span>
+        <span class="name">${esc(item.displayName)}</span>
+        <span class="count">${item.count}</span>
       </button>
     `;
   }).join("");
@@ -490,12 +490,12 @@ function renderCategoryDetail() {
     return;
   }
 
-  const extGroupHTML = d.IsOthers
+  const extGroupHTML = d.isOthers
     ? `<span class="muted">"Diğer" kategorisi, hiçbir kategoriye uymayan tüm dosyaları toplar; uzantı eklenemez.</span>`
     : `
       <span class="label">Uzantılar</span>
       <div class="ext-chips" id="catExtChips">
-        ${(d.Extensions || []).map((ext) => `<span class="chip chip-ext">${esc(ext)}<button data-ext="${esc(ext)}">×</button></span>`).join("") || '<span class="muted" style="font-size:13px">Henüz uzantı eklenmedi.</span>'}
+        ${(d.extensions || []).map((ext) => `<span class="chip chip-ext">${esc(ext)}<button data-ext="${esc(ext)}">×</button></span>`).join("") || '<span class="muted" style="font-size:13px">Henüz uzantı eklenmedi.</span>'}
       </div>
       <div class="ext-add-row">
         <input type="text" id="newExtInput" class="mono" placeholder=".örnek" />
@@ -507,19 +507,19 @@ function renderCategoryDetail() {
     <div class="field-grid">
       <div class="field">
         <label>Görünen ad</label>
-        <input type="text" id="catDisplayName" value="${esc(d.DisplayName)}" />
+        <input type="text" id="catDisplayName" value="${esc(d.displayName)}" />
       </div>
       <div class="field">
         <label>Hedef klasör adı</label>
-        <input type="text" id="catFolderName" class="mono" value="${esc(d.Folder)}" ${d.IsOthers ? "disabled" : ""} />
+        <input type="text" id="catFolderName" class="mono" value="${esc(d.folder)}" ${d.isOthers ? "disabled" : ""} />
       </div>
     </div>
     <div class="color-group">
       <span class="label">Renk</span>
       <div class="color-swatches" id="catColorSwatches">
         ${PRESET_COLOR_VAR.map((v, idx) => `
-          <button class="color-swatch ${idx === d.ColorIndex ? "selected" : ""}" data-idx="${idx}"
-            style="background:var(${v});${idx === d.ColorIndex ? "--swatch-ring:var(" + v + ")" : ""}"></button>
+          <button class="color-swatch ${idx === d.colorIndex ? "selected" : ""}" data-idx="${idx}"
+            style="background:var(${v});${idx === d.colorIndex ? "--swatch-ring:var(" + v + ")" : ""}"></button>
         `).join("")}
       </div>
     </div>
@@ -529,16 +529,16 @@ function renderCategoryDetail() {
     <div class="category-actions">
       <button class="btn-primary" id="btnSaveCat">Kaydet</button>
       <span class="grow"></span>
-      ${!d.IsOthers && !d.IsBuiltin ? '<button class="btn-danger-text" id="btnDeleteCat">Sil</button>' : ""}
-      ${d.IsBuiltin ? '<button class="btn-secondary" id="btnResetCat">Varsayılana dön</button>' : ""}
+      ${!d.isOthers && !d.isBuiltin ? '<button class="btn-danger-text" id="btnDeleteCat">Sil</button>' : ""}
+      ${d.isBuiltin ? '<button class="btn-secondary" id="btnResetCat">Varsayılana dön</button>' : ""}
     </div>
   `;
 
   qs("#btnSaveCat", host).addEventListener("click", async () => {
     const newFolder = qs("#catFolderName", host).value.trim();
     const newName = qs("#catDisplayName", host).value.trim();
-    state.categoryDetail = await App.SaveCategoryFields(d.Folder, newFolder || d.Folder, newName);
-    state.selectedCategory = state.categoryDetail.Folder;
+    state.categoryDetail = await App.SaveCategoryFields(d.folder, newFolder || d.folder, newName);
+    state.selectedCategory = state.categoryDetail.folder;
     state.categories = await App.GetCategories();
     renderCategoriesList();
     renderCategoryDetail();
@@ -547,7 +547,7 @@ function renderCategoryDetail() {
 
   qsa(".color-swatch", host).forEach((btn) => {
     btn.addEventListener("click", async () => {
-      state.categoryDetail = await App.SetCategoryColor(d.Folder, parseInt(btn.dataset.idx, 10));
+      state.categoryDetail = await App.SetCategoryColor(d.folder, parseInt(btn.dataset.idx, 10));
       state.categories = await App.GetCategories();
       renderCategoriesList();
       renderCategoryDetail();
@@ -561,7 +561,7 @@ function renderCategoryDetail() {
       const ext = input.value.trim();
       if (!ext) return;
       try {
-        state.categoryDetail = await App.AddExtension(d.Folder, ext);
+        state.categoryDetail = await App.AddExtension(d.folder, ext);
         state.categories = await App.GetCategories();
         renderCategoriesList();
         renderCategoryDetail();
@@ -573,7 +573,7 @@ function renderCategoryDetail() {
   qsa("button[data-ext]", host).forEach((btn) => {
     btn.addEventListener("click", async () => {
       await App.RemoveExtension(btn.dataset.ext);
-      state.categoryDetail = await App.GetCategoryDetail(d.Folder);
+      state.categoryDetail = await App.GetCategoryDetail(d.folder);
       state.categories = await App.GetCategories();
       renderCategoriesList();
       renderCategoryDetail();
@@ -583,17 +583,17 @@ function renderCategoryDetail() {
   const deleteBtn = qs("#btnDeleteCat", host);
   if (deleteBtn) {
     deleteBtn.addEventListener("click", async () => {
-      state.categories = await App.DeleteCategory(d.Folder);
+      state.categories = await App.DeleteCategory(d.folder);
       state.selectedCategory = null;
       renderCategoriesList();
-      if (state.categories.length > 0) await selectCategory(state.categories[0].Folder);
+      if (state.categories.length > 0) await selectCategory(state.categories[0].folder);
       else { state.categoryDetail = null; renderCategoryDetail(); }
     });
   }
   const resetBtn = qs("#btnResetCat", host);
   if (resetBtn) {
     resetBtn.addEventListener("click", async () => {
-      state.categoryDetail = await App.ResetCategoryToDefault(d.Folder);
+      state.categoryDetail = await App.ResetCategoryToDefault(d.folder);
       state.categories = await App.GetCategories();
       renderCategoriesList();
       renderCategoryDetail();
@@ -874,8 +874,21 @@ function wireStaticEvents() {
   qs("#btnToggleLog").addEventListener("click", () => setLogOpen(!state.logOpen));
 
   qs("#btnImportCats").addEventListener("click", async () => {
-    state.categories = await App.ImportCategories();
+    try {
+      state.categories = await App.ImportCategories();
+    } catch (e) {
+      showToast("İçe aktarma hatası: " + e);
+      return;
+    }
     renderCategoriesList();
+    if (state.categories.length > 0) {
+      await selectCategory(state.categories[0].folder);
+    } else {
+      state.selectedCategory = null;
+      state.categoryDetail = null;
+      renderCategoryDetail();
+    }
+    showToast("Kategoriler içe aktarıldı.");
   });
   qs("#btnExportCats").addEventListener("click", () => App.ExportCategories());
 

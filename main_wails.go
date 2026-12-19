@@ -32,8 +32,8 @@ func startWails() {
 		Title:             "Downloads Cleaner",
 		Width:             1040,
 		Height:            680,
-		MinWidth:          1040,
-		MinHeight:         680,
+		MinWidth:          760,
+		MinHeight:         520,
 		DisableResize:     false,
 		HideWindowOnClose: true, // pencere kapatma (X) düğmesi, çıkış yerine tepsiye gizler
 		AssetServer: &assetserver.Options{
