@@ -35,6 +35,10 @@ type Settings struct {
 	// Bir kategori burada yoksa, varsayılan (yerleşik kategoriler için
 	// kendi rengi, özel kategoriler için "Diğer" grisi) kullanılır.
 	CategoryColorIndex map[string]int `json:"categoryColorIndex,omitempty"`
+
+	// Rules: Kurallar sayfasındaki ad/boyut/yaş kuralları (bkz. rules.go).
+	// Sıra önemlidir: ilk eşleşen kural kazanır.
+	Rules []Rule `json:"rules,omitempty"`
 }
 
 // Ayarlar sayfasındaki seçim listelerinin izin verdiği değerler.

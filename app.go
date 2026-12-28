@@ -68,6 +68,11 @@ type App struct {
 	logCloser io.Closer
 
 	lastResult *moveResult
+
+	// Kopyalar sayfasının son tarama sonucu. MoveDuplicates sadece bu
+	// listedeki fazla kopyaları taşır.
+	dupRoot   string
+	dupGroups []DuplicateGroup
 }
 
 func NewApp() *App {
@@ -264,7 +269,7 @@ func (a *App) Scan() (ScanState, error) {
 		return ScanState{Error: err.Error()}, nil
 	}
 
-	res, serr := runScan(resolved, a.settings.IncludeSubdirs, a.settings.PreserveStructure, a.cats, a.settings.skipOptions())
+	res, serr := runScan(resolved, a.settings.IncludeSubdirs, a.settings.PreserveStructure, a.cats, a.settings.Rules, a.settings.skipOptions())
 	if serr != nil {
 		return ScanState{Error: serr.Error()}, nil
 	}
@@ -452,6 +457,10 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 		s.WatchDelaySeconds != a.settings.WatchDelaySeconds
 	startupChanged := s.StartWithWindows != a.settings.StartWithWindows
 
+	// Kurallar sadece SaveRules ile değişir. Arayüzdeki ayar nesnesi eski
+	// bir kural listesi taşıyor olabilir; onun kuralları ezmesini önlüyoruz.
+	s.Rules = a.settings.Rules
+
 	a.settings = s
 	if err := saveSettings(a.settings); err != nil {
 		return a.settings, err
@@ -471,6 +480,97 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 	}
 	_ = themeChanged
 	return a.settings, nil
+}
+
+// ---------------------------------------------------------------------
+// Kurallar (ad / boyut / yaş) — mantık rules.go'da
+// ---------------------------------------------------------------------
+
+// GetRules: Kurallar sayfasının listesi.
+func (a *App) GetRules() []Rule {
+	if a.settings.Rules == nil {
+		return []Rule{}
+	}
+	return a.settings.Rules
+}
+
+// SaveRules: Kurallar sayfasındaki tüm listeyi (sırasıyla) kaydeder.
+// Hatalı bir kural varsa hiçbir şey kaydedilmez ve hata döner.
+func (a *App) SaveRules(rules []Rule) ([]Rule, error) {
+	clean, err := normalizeRules(rules)
+	if err != nil {
+		return a.GetRules(), err
+	}
+	a.settings.Rules = clean
+	if err := saveSettings(a.settings); err != nil {
+		return a.GetRules(), err
+	}
+	// Otomatik izleme açıksa yeni kurallarla yeniden başlat.
+	if a.watcher != nil {
+		a.stopWatching()
+		a.startWatching()
+	}
+	return a.GetRules(), nil
+}
+
+// ---------------------------------------------------------------------
+// Kopyalar — mantık duplicates.go'da
+// ---------------------------------------------------------------------
+
+// DuplicateScan: Kopyalar sayfasının ihtiyaç duyduğu tarama sonucu.
+type DuplicateScan struct {
+	Root        string           `json:"root"`
+	Groups      []DuplicateGroup `json:"groups"`
+	TotalWasted int64            `json:"totalWasted"`
+	ExtraCount  int              `json:"extraCount"` // taşınabilecek fazla kopya sayısı
+	Error       string           `json:"error,omitempty"`
+}
+
+// FindDuplicates: seçili klasörde içeriği aynı olan dosyaları arar.
+func (a *App) FindDuplicates() DuplicateScan {
+	resolved, err := resolveDownloadsDir(a.folderPath)
+	if err != nil {
+		return DuplicateScan{Error: err.Error()}
+	}
+	managed := managedSetWithRules(a.cats, a.settings.Rules)
+	groups, ferr := findDuplicates(resolved, a.settings.IncludeSubdirs, managed, a.settings.skipOptions())
+	if ferr != nil {
+		return DuplicateScan{Root: resolved, Error: ferr.Error()}
+	}
+	a.dupRoot = resolved
+	a.dupGroups = groups
+
+	res := DuplicateScan{Root: resolved, Groups: groups}
+	if res.Groups == nil {
+		res.Groups = []DuplicateGroup{}
+	}
+	for _, g := range groups {
+		res.TotalWasted += g.Wasted
+		res.ExtraCount += len(g.Files) - 1
+	}
+	a.appendLog(fmt.Sprintf("[KOPYA] Tarama tamamlandı: %d grup, %d fazla kopya.", len(groups), res.ExtraCount))
+	return res
+}
+
+// MoveDuplicates: işaretli fazla kopyaları "Duplicates" klasörüne taşır
+// (silmez) ve Geçmiş'e yazar. relPaths, son FindDuplicates sonucundaki
+// fazla kopyalardan seçilenlerdir.
+func (a *App) MoveDuplicates(relPaths []string) (*moveResult, error) {
+	if a.dupRoot == "" || len(a.dupGroups) == 0 {
+		return nil, fmt.Errorf("önce kopyaları tara")
+	}
+	if len(relPaths) == 0 {
+		return nil, fmt.Errorf("işaretli kopya yok")
+	}
+	plan := duplicateMovePlan(a.dupRoot, a.dupGroups, relPaths)
+	if len(plan) == 0 {
+		return nil, fmt.Errorf("işaretli kopya yok")
+	}
+	result := a.moveAndRecord(a.dupRoot, plan, historySourceManual, nil)
+	a.lastResult = &result
+	a.dupGroups = nil
+	a.tray.refreshStatus()
+	return &result, nil
 }
 
 // ---------------------------------------------------------------------
@@ -835,6 +935,7 @@ func (a *App) startWatching() {
 	watcher, werr := startWatcher(watcherOptions{
 		Root:              resolved,
 		Cats:              a.cats,
+		Rules:             a.settings.Rules,
 		Skip:              a.settings.skipOptions(),
 		PreserveStructure: a.settings.PreserveStructure,
 		Recursive:         !a.settings.WatchTopLevelOnly,
@@ -880,8 +981,8 @@ func (a *App) ScanNow() {
 	}
 	a.appendLog("[İZLEME] Şimdi tara başlatıldı: " + resolved)
 
-	managed := makeManagedSet(a.cats)
-	plan, perr := buildPlan(resolved, a.settings.IncludeSubdirs, a.settings.PreserveStructure, a.cats, managed, a.settings.skipOptions())
+	managed := managedSetWithRules(a.cats, a.settings.Rules)
+	plan, perr := buildPlan(resolved, a.settings.IncludeSubdirs, a.settings.PreserveStructure, a.cats, a.settings.Rules, managed, a.settings.skipOptions())
 	if perr != nil {
 		a.appendLog("[HATA] Şimdi tara: " + perr.Error())
 		return

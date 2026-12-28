@@ -19,10 +19,10 @@ type scanResult struct {
 // planını çıkarır; ayrıca shouldSkip filtresi uygulanmadan TÜM dosyaları
 // da sayıp plandakilerle farkını alarak "Atlanacak" kartının sayısını ve
 // boyutunu hesaplar.
-func runScan(root string, includeSubdirs, preserveStructure bool, cats Categories, skip skipOptions) (scanResult, error) {
-	managed := makeManagedSet(cats)
+func runScan(root string, includeSubdirs, preserveStructure bool, cats Categories, rules []Rule, skip skipOptions) (scanResult, error) {
+	managed := managedSetWithRules(cats, rules)
 
-	plan, err := buildPlan(root, includeSubdirs, preserveStructure, cats, managed, skip)
+	plan, err := buildPlan(root, includeSubdirs, preserveStructure, cats, rules, managed, skip)
 	if err != nil {
 		return scanResult{}, err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ func main() {
 	preserveStructure := flag.Bool("preserve-structure", false, "True ise alt klasör yapısı, kategori klasörü altında korunur.")
 	logPath := flag.String("log", "organizer.log", "Log dosyası yolu (stdout ile beraber yazılır.).")
 	cli := flag.Bool("cli", false, "Komut satırı arayüzünü başlatır.")
+	rulesPath := flag.String("rules", "", "Opsiyonel. Ad/boyut/yaş kurallarının JSON dosyası (README'de örnek var).")
+	dupFlag := flag.Bool("duplicates", false, "True ise taşıma yapmaz; içeriği aynı olan dosyaları (kopyaları) listeler.")
 
 	flag.Parse()
 
@@ -57,9 +60,21 @@ func main() {
 		logger.Printf("[WARN] Kategori dosyası okunamadı, varsayılan kategoriler kullanılacak: %v\n", catErr)
 	}
 
-	managed := makeManagedSet(cats)
+	rules, rulesErr := readRulesFile(*rulesPath)
+	if rulesErr != nil {
+		logger.Printf("[ERROR] Kural dosyası okunamadı: %v\n", rulesErr)
+		os.Exit(1)
+	}
 
-	plan, err := buildPlan(root, *includeSubdirs, *preserveStructure, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
+	managed := managedSetWithRules(cats, rules)
+	skip := skipOptions{SkipHalfDownloads: true, SkipHidden: true}
+
+	if *dupFlag {
+		printDuplicates(logger, root, *includeSubdirs, managed, skip)
+		return
+	}
+
+	plan, err := buildPlan(root, *includeSubdirs, *preserveStructure, cats, rules, managed, skip)
 	if err != nil {
 		logger.Printf("[ERROR] Dosyalar toplanamadı: %v\n", err)
 		os.Exit(1)
@@ -102,6 +117,59 @@ func main() {
 	}
 
 	logger.Printf("[INFO] İşlem tamamlandı. %d taşındı, %d hata.\n", moved, errs)
+}
+
+// readRulesFile: -rules ile verilen JSON dosyasındaki kuralları okur.
+// Yol boşsa kural yoktur (nil, nil). Dosyadaki kurallar "enabled" yazılmasa
+// da açık sayılır; kapatmak için "enabled": false yazılmalı.
+func readRulesFile(path string) ([]Rule, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var raw []map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil, err
+	}
+	var rules []Rule
+	if err := json.Unmarshal(b, &rules); err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		if _, has := raw[i]["enabled"]; !has {
+			rules[i].Enabled = true
+		}
+	}
+	return normalizeRules(rules)
+}
+
+// printDuplicates: -duplicates modunda kopya gruplarını log'a yazar.
+func printDuplicates(logger *log.Logger, root string, includeSubdirs bool, managed map[string]bool, skip skipOptions) {
+	groups, err := findDuplicates(root, includeSubdirs, managed, skip)
+	if err != nil {
+		logger.Printf("[ERROR] Kopyalar aranamadı: %v\n", err)
+		os.Exit(1)
+	}
+	if len(groups) == 0 {
+		logger.Println("[INFO] Kopya dosya bulunamadı.")
+		return
+	}
+	var wasted int64
+	for i, g := range groups {
+		wasted += g.Wasted
+		logger.Printf("[KOPYA %d] %s, %d dosya, boşa giden %s\n", i+1, formatSize(g.Size), len(g.Files), formatSize(g.Wasted))
+		for _, f := range g.Files {
+			mark := "  fazla"
+			if f.Keep {
+				mark = "  asıl "
+			}
+			logger.Printf("%s %s\n", mark, f.RelPath)
+		}
+	}
+	logger.Printf("[INFO] %d grup bulundu, toplam boşa giden alan: %s. Hiçbir dosya taşınmadı.\n", len(groups), formatSize(wasted))
 }
 
 // openLogger: hem stdout'a hem de verilen dosyaya yazan bir logger açar.

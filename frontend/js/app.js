@@ -125,6 +125,10 @@ const state = {
   categoryDetail: null,
   lastResult: null,
   logOpen: false,
+  rules: [],
+  ruleEditing: null, // düzenlenen kuralın kopyası; null = editör kapalı
+  dupScan: null, // FindDuplicates sonucu
+  dupSelected: {}, // relPath -> taşınacak mı
 };
 
 // ---------------------------------------------------------------------
@@ -152,11 +156,19 @@ function showPage(page) {
   state.currentPage = page;
   if (page === "edit") {
     qs("#page-edit-" + state.editSubview).classList.remove("hidden");
+    // Başka bir sayfada kural değiştiyse ya da kopyalar taşındıysa, Düzenle
+    // sayfasına dönünce tarama sonucunu tazele.
+    if (state.scanStale && state.editSubview === "scan" && state.folderPath) {
+      state.scanStale = false;
+      doScan();
+    }
   } else {
     qs("#page-" + page).classList.remove("hidden");
   }
   if (page === "categories") renderCategoriesPage();
   if (page === "history") renderHistoryPage();
+  if (page === "rules") renderRulesPage();
+  if (page === "duplicates") renderDuplicatesPage();
   if (page === "settings") renderSettingsPage();
 }
 
@@ -602,6 +614,286 @@ function renderCategoryDetail() {
 }
 
 // ---------------------------------------------------------------------
+// Kurallar (ad / boyut / yaş) — Go tarafı: rules.go, App.GetRules/SaveRules
+// ---------------------------------------------------------------------
+
+// ruleSummary: bir kuralın koşullarını tek satır Türkçe cümleye çevirir.
+function ruleSummary(r) {
+  const parts = [];
+  if (r.namePattern) parts.push(`adı “${r.namePattern}” ile eşleşen`);
+  if (r.exts && r.exts.length) parts.push(`uzantısı ${r.exts.join(", ")} olan`);
+  if (r.minSizeMB > 0) parts.push(`en az ${String(r.minSizeMB).replace(".", ",")} MB olan`);
+  if (r.olderThanDays > 0) parts.push(`${r.olderThanDays} günden eski`);
+  return (parts.join(", ") || "koşulsuz") + ` dosyalar → ${r.folder}/`;
+}
+
+async function renderRulesPage() {
+  state.rules = (await App.GetRules()) || [];
+  renderRulesList();
+  renderRuleEditor();
+}
+
+function renderRulesList() {
+  const host = qs("#rulesCard");
+  const rules = state.rules;
+  if (!rules.length) {
+    host.innerHTML = '<div class="history-empty">Henüz kural yok. “Yeni kural” ile ekleyebilirsin.</div>';
+    return;
+  }
+  host.innerHTML = rules.map((r, idx) => `
+    <div class="history-row rule-row ${r.enabled ? "" : "disabled"}">
+      <span class="toggle ${r.enabled ? "on" : ""}" data-toggle="${idx}" title="Aç / kapat"><span class="knob"></span></span>
+      <span class="icon-square" style="background:var(--primary-tint);color:var(--primary)">${iconHTML("filter")}</span>
+      <div class="meta">
+        <span class="title">${idx + 1}. ${esc(r.name || r.folder)}</span>
+        <span class="detail">${esc(ruleSummary(r))}</span>
+      </div>
+      <button class="icon-btn" data-up="${idx}" title="Yukarı taşı" ${idx === 0 ? "disabled" : ""}>${iconHTML("arrowUp")}</button>
+      <button class="icon-btn" data-down="${idx}" title="Aşağı taşı" ${idx === rules.length - 1 ? "disabled" : ""}>${iconHTML("arrowDown")}</button>
+      <button class="btn-secondary" data-edit="${idx}">Düzenle</button>
+      <button class="btn-danger-text" data-del="${idx}">Sil</button>
+    </div>
+  `).join("");
+
+  qsa("[data-toggle]", host).forEach((el) => el.addEventListener("click", () => {
+    const i = parseInt(el.dataset.toggle, 10);
+    const next = state.rules.map((r) => ({ ...r }));
+    next[i].enabled = !next[i].enabled;
+    saveRules(next);
+  }));
+  qsa("[data-up]", host).forEach((el) => el.addEventListener("click", () => moveRule(parseInt(el.dataset.up, 10), -1)));
+  qsa("[data-down]", host).forEach((el) => el.addEventListener("click", () => moveRule(parseInt(el.dataset.down, 10), 1)));
+  qsa("[data-edit]", host).forEach((el) => el.addEventListener("click", () => {
+    const i = parseInt(el.dataset.edit, 10);
+    state.ruleEditing = { ...state.rules[i], exts: [...(state.rules[i].exts || [])], _index: i };
+    renderRuleEditor();
+  }));
+  qsa("[data-del]", host).forEach((el) => el.addEventListener("click", () => {
+    const i = parseInt(el.dataset.del, 10);
+    saveRules(state.rules.filter((_, j) => j !== i), "Kural silindi.");
+  }));
+}
+
+function moveRule(i, delta) {
+  const j = i + delta;
+  if (j < 0 || j >= state.rules.length) return;
+  const next = state.rules.map((r) => ({ ...r }));
+  [next[i], next[j]] = [next[j], next[i]];
+  saveRules(next);
+}
+
+// saveRules: tüm listeyi Go'ya gönderir; Go hatalı kuralı reddederse
+// mesajı gösterir ve liste değişmez.
+async function saveRules(next, okMessage) {
+  try {
+    state.rules = (await App.SaveRules(next)) || [];
+    if (okMessage) showToast(okMessage);
+    renderRulesList();
+    if (state.scan) state.scanStale = true;
+    return true;
+  } catch (e) {
+    showToast("Kural kaydedilemedi: " + e);
+    return false;
+  }
+}
+
+function renderRuleEditor() {
+  const host = qs("#ruleEditor");
+  const r = state.ruleEditing;
+  if (!r) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  host.classList.remove("hidden");
+  const isNew = r._index == null;
+  host.innerHTML = `
+    <h2>${isNew ? "Yeni kural" : "Kuralı düzenle"}</h2>
+    <div class="field-grid">
+      <div class="field">
+        <label>Kural adı</label>
+        <input type="text" id="ruleName" value="${esc(r.name || "")}" placeholder="Faturalar" />
+      </div>
+      <div class="field">
+        <label>Hedef klasör</label>
+        <input type="text" id="ruleFolder" class="mono" value="${esc(r.folder || "")}" placeholder="Faturalar" />
+      </div>
+      <div class="field">
+        <label>Dosya adı (boş = bakma)</label>
+        <input type="text" id="rulePattern" class="mono" value="${esc(r.namePattern || "")}" placeholder="fatura  ya da  setup*.exe" />
+      </div>
+      <div class="field">
+        <label>Uzantılar, virgülle (boş = hepsi)</label>
+        <input type="text" id="ruleExts" class="mono" value="${esc((r.exts || []).join(", "))}" placeholder=".exe, .msi" />
+      </div>
+      <div class="field">
+        <label>En az boyut, MB (0 = bakma)</label>
+        <input type="text" inputmode="decimal" id="ruleMinSize" value="${r.minSizeMB || 0}" />
+      </div>
+      <div class="field">
+        <label>Şundan eski, gün (0 = bakma)</label>
+        <input type="text" inputmode="numeric" id="ruleOlder" value="${r.olderThanDays || 0}" />
+      </div>
+    </div>
+    <span class="hint">Adda joker kullanabilirsin: * birden çok karakter, ? tek karakter. Joker yoksa “adında geçiyor mu” diye bakılır. Yaş, dosyanın son değişme tarihine göre hesaplanır.</span>
+    <div class="category-actions">
+      <button class="btn-primary" id="btnSaveRule">Kaydet</button>
+      <button class="btn-secondary" id="btnCancelRule">Vazgeç</button>
+    </div>
+  `;
+  qs("#btnCancelRule", host).addEventListener("click", () => {
+    state.ruleEditing = null;
+    renderRuleEditor();
+  });
+  qs("#btnSaveRule", host).addEventListener("click", async () => {
+    const num = (id) => parseFloat(String(qs(id, host).value).replace(",", ".")) || 0;
+    const edited = {
+      id: r.id || "",
+      enabled: isNew ? true : !!r.enabled,
+      name: qs("#ruleName", host).value.trim(),
+      folder: qs("#ruleFolder", host).value.trim(),
+      namePattern: qs("#rulePattern", host).value.trim(),
+      exts: qs("#ruleExts", host).value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean),
+      minSizeMB: num("#ruleMinSize"),
+      olderThanDays: Math.round(num("#ruleOlder")),
+    };
+    const next = state.rules.map((x) => ({ ...x }));
+    if (isNew) next.push(edited);
+    else next[r._index] = edited;
+    if (await saveRules(next, "Kural kaydedildi.")) {
+      state.ruleEditing = null;
+      renderRuleEditor();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------
+// Kopyalar — Go tarafı: duplicates.go, App.FindDuplicates/MoveDuplicates
+// ---------------------------------------------------------------------
+
+function renderDuplicatesPage() {
+  renderDupStats();
+  renderDupList();
+  renderDupBottom();
+}
+
+async function doFindDuplicates() {
+  const btn = qs("#btnFindDuplicates");
+  btn.disabled = true;
+  qs("#dupSelectedTitle").textContent = "Aranıyor…";
+  try {
+    state.dupScan = await App.FindDuplicates();
+    state.dupSelected = {};
+    for (const g of (state.dupScan.groups || [])) {
+      for (const f of g.files) if (!f.keep) state.dupSelected[f.relPath] = true;
+    }
+    state.expanded = state.expanded || {};
+    renderDuplicatesPage();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderDupStats() {
+  const d = state.dupScan;
+  const host = qs("#dupStatGrid");
+  if (!d || d.error) { host.innerHTML = ""; return; }
+  const groups = d.groups || [];
+  host.innerHTML = `
+    <div class="stat-card"><span class="num">${groups.length}</span><span class="label">kopya grubu</span></div>
+    <div class="stat-card"><span class="num">${d.extraCount}</span><span class="label">fazla kopya</span></div>
+    <div class="stat-card"><span class="num">${formatSize(d.totalWasted)}</span><span class="label">boşa giden alan</span></div>
+  `;
+}
+
+function renderDupList() {
+  const host = qs("#dupList");
+  const d = state.dupScan;
+  if (!d) {
+    host.innerHTML = `<div class="empty-note">“Kopyaları ara” ile ${esc(state.folderPath || "seçili klasör")} içinde aynı dosyaları bul.</div>`;
+    return;
+  }
+  if (d.error) {
+    host.innerHTML = `<div class="empty-note">Hata: ${esc(d.error)}</div>`;
+    return;
+  }
+  const groups = d.groups || [];
+  if (!groups.length) {
+    host.innerHTML = '<div class="empty-note">Kopya dosya bulunamadı. Klasör tertemiz.</div>';
+    return;
+  }
+  host.innerHTML = groups.map((g, gi) => {
+    const keep = g.files.find((f) => f.keep) || g.files[0];
+    const key = "dup:" + g.hash;
+    const open = state.expanded[key] !== false; // varsayılan açık
+    const rows = open ? g.files.map((f) => `
+      <div class="cat-item-row">
+        ${f.keep
+          ? '<span class="dup-keep-badge">Asıl</span>'
+          : `<input type="checkbox" data-rel="${esc(f.relPath)}" ${state.dupSelected[f.relPath] ? "checked" : ""}/>`}
+        <span class="name" title="${esc(f.relPath)}">${esc(f.relPath)}</span>
+        <span class="size">${esc(new Date(f.modTime).toLocaleDateString("tr-TR"))}</span>
+        <span class="target mono">${f.keep ? "yerinde kalır" : "Duplicates/"}</span>
+      </div>`).join("") : "";
+    return `
+      <div class="cat-group">
+        <div class="cat-group-header" data-gkey="${esc(key)}">
+          <span class="chev ${open ? "open" : ""}">${iconHTML("chevron")}</span>
+          <span class="icon-square" style="width:26px;height:26px;flex:0 0 26px;background:var(--warning-tint);color:var(--warning)">${iconHTML("copy")}</span>
+          <span class="name" title="${esc(keep.relPath)}">${esc(keep.relPath)}</span>
+          <span class="meta">${g.files.length} dosya · her biri ${formatSize(g.size)}</span>
+          <span class="target mono">${formatSize(g.wasted)} boşa</span>
+        </div>
+        ${open ? `<div class="cat-group-items">${rows}</div>` : ""}
+      </div>`;
+  }).join("");
+
+  qsa("[data-gkey]", host).forEach((h) => h.addEventListener("click", () => {
+    const k = h.dataset.gkey;
+    state.expanded[k] = state.expanded[k] === false;
+    renderDupList();
+  }));
+  qsa("input[data-rel]", host).forEach((cb) => cb.addEventListener("change", () => {
+    state.dupSelected[cb.dataset.rel] = cb.checked;
+    renderDupBottom();
+  }));
+}
+
+function selectedDupPaths() {
+  return Object.keys(state.dupSelected).filter((k) => state.dupSelected[k]);
+}
+
+function renderDupBottom() {
+  const d = state.dupScan;
+  const n = selectedDupPaths().length;
+  const btn = qs("#btnMoveDuplicates");
+  if (!d || d.error) {
+    qs("#dupSelectedTitle").textContent = "Henüz aranmadı";
+    btn.disabled = true;
+    return;
+  }
+  let size = 0;
+  for (const g of (d.groups || [])) for (const f of g.files) if (state.dupSelected[f.relPath]) size += g.size;
+  qs("#dupSelectedTitle").textContent = n ? `${n} kopya seçili · ${formatSize(size)} yer açılır` : "Seçili kopya yok";
+  btn.disabled = !n;
+}
+
+async function doMoveDuplicates() {
+  const paths = selectedDupPaths();
+  if (!paths.length) return;
+  qs("#btnMoveDuplicates").disabled = true;
+  try {
+    const res = await App.MoveDuplicates(paths);
+    showToast(`${res.Moved} kopya Duplicates klasörüne taşındı.` + (res.Errors ? ` ${res.Errors} hata.` : "") + " Geçmiş'ten geri alabilirsin.");
+    state.scanStale = true;
+    await doFindDuplicates();
+  } catch (e) {
+    showToast("Kopyalar taşınamadı: " + e);
+    renderDupBottom();
+  }
+}
+
+// ---------------------------------------------------------------------
 // Geçmiş
 // ---------------------------------------------------------------------
 
@@ -804,6 +1096,11 @@ function renderStaticIcons() {
   qs("#navEdit").innerHTML = iconHTML("edit") + "<span>Düzenle</span>";
   qs("#navCategories").innerHTML = iconHTML("tag") + "<span>Kategoriler</span>";
   qs("#navHistory").innerHTML = iconHTML("history") + "<span>Geçmiş</span>";
+  qs("#navRules").innerHTML = iconHTML("filter") + "<span>Kurallar</span>";
+  qs("#navDuplicates").innerHTML = iconHTML("copy") + "<span>Kopyalar</span>";
+  qs("#btnNewRule").innerHTML = iconHTML("plus") + "<span>Yeni kural</span>";
+  qs("#btnFindDuplicates").innerHTML = iconHTML("search") + "<span>Kopyaları ara</span>";
+  qs("#btnMoveDuplicates").innerHTML = iconHTML("copy") + "<span>Kopyaları taşı</span>";
   qs("#navSettings").innerHTML = iconHTML("settings") + "<span>Ayarlar</span>";
 
   qs("#btnRescan").innerHTML = iconHTML("refresh") + "<span>Yeniden tara</span>";
@@ -851,6 +1148,13 @@ function wireStaticEvents() {
     renderPreview();
   });
   qs("#btnRulesLink").addEventListener("click", () => showPage("categories"));
+  qs("#btnRulesLink2").addEventListener("click", () => showPage("rules"));
+  qs("#btnNewRule").addEventListener("click", () => {
+    state.ruleEditing = { enabled: true, name: "", folder: "", namePattern: "", exts: [], minSizeMB: 0, olderThanDays: 0 };
+    renderRuleEditor();
+  });
+  qs("#btnFindDuplicates").addEventListener("click", doFindDuplicates);
+  qs("#btnMoveDuplicates").addEventListener("click", doMoveDuplicates);
   qs("#btnBackToScan").addEventListener("click", () => {
     goToEditSubview("scan");
     renderScanPage();

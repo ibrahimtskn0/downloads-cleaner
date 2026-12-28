@@ -1,8 +1,15 @@
 # Downloads Cleaner
 
+[![CI](https://github.com/ibrahimtskn0/downloads-cleaner/actions/workflows/ci.yml/badge.svg)](https://github.com/ibrahimtskn0/downloads-cleaner/actions/workflows/ci.yml)
+[![Son sürüm](https://img.shields.io/github/v/release/ibrahimtskn0/downloads-cleaner)](https://github.com/ibrahimtskn0/downloads-cleaner/releases/latest)
+
 İndirilenler klasörünü (ya da seçtiğin herhangi bir klasörü) dosya uzantısına göre otomatik düzenleyen Windows masaüstü uygulaması. Resimler `Images`'a, videolar `Videos`'a, kurulum dosyaları `Installers`'a... Taşımadan önce ne olacağını gösterir, yanlış giden bir şeyi tek tıkla geri alır.
 
 Go + [Wails v2](https://wails.io) ile yazıldı: dosya işleri Go'da, arayüz exe'nin içine gömülü HTML/CSS/JS. Tek bir `.exe`, kurulum yok, internet gerekmez.
+
+<!-- Ekran görüntüsü buraya: docs/ekran.png dosyasını ekleyip alttaki satırın başındaki ve sonundaki yorum işaretlerini kaldır.
+![Downloads Cleaner ekran görüntüsü](docs/ekran.png)
+-->
 
 ## Özellikler
 
@@ -11,6 +18,8 @@ Go + [Wails v2](https://wails.io) ile yazıldı: dosya işleri Go'da, arayüz ex
 - **Güvenli tarama:** Yarım inen dosyalar (`.crdownload`, `.part`, `.tmp`) ve gizli/sistem dosyaları atlanır. Seçilen klasör yoksa sessizce başka yere geçmez, uyarır.
 - **Aynı isim çakışması:** Hedefte aynı adlı dosya varsa üzerine yazılmaz, `dosya(2).ext` olarak taşınır.
 - **Kategoriler:** Kategori ekle, adını ve rengini değiştir, uzantı ekle/çıkar. JSON olarak içe ve dışa aktarılabilir.
+- **Kurallar:** Uzantıya ek olarak dosyanın adına, boyutuna ve yaşına göre kural yaz. Örnek: adında "fatura" geçenler `Faturalar`'a, 30 günden eski `.exe`'ler `Eski Kurulumlar`'a, 500 MB üstü her şey `Büyük Dosyalar`'a. Kurallar uzantıdan önce, yukarıdan aşağıya denenir.
+- **Kopyalar:** İçeriği birebir aynı dosyaları (ör. `rapor.pdf` ve `rapor(1).pdf`) bulur, ne kadar yer kapladıklarını gösterir. Fazla kopyalar silinmez, `Duplicates` klasörüne taşınır ve Geçmiş'ten geri alınabilir.
 - **Otomatik taşıma:** Klasörü izler; yeni bir dosya inmesi bitince kendi kategorisine taşır ve bildirim gösterir.
 - **Arka planda çalışma:** Pencereyi kapatınca sistem tepsisine iner. İstersen Windows açılışında başlar.
 - **Alt klasörler:** İstersen alt klasörleri de tarar, istersen alt klasör yapısını koruyarak taşır.
@@ -44,6 +53,8 @@ Testler:
 go test ./...
 ```
 
+Her push'ta testler GitHub Actions'ta Windows ve Linux'ta çalışır. `v` ile başlayan bir etiket gönderince (ör. `git tag v2.1.0` ve `git push origin v2.1.0`) Windows exe'si otomatik derlenip [Releases](https://github.com/ibrahimtskn0/downloads-cleaner/releases)'a yüklenir.
+
 ## Kullanım
 
 1. **Düzenle** sayfasında klasörü seç (varsayılan: İndirilenler) ve **Yeniden tara**'ya bas.
@@ -52,6 +63,10 @@ go test ./...
 4. Bir şey yanlış gittiyse **Geçmiş**'ten o işlemi geri al.
 
 Otomatik taşıma ve Windows açılışında başlama **Ayarlar** sayfasında.
+
+**Kurallar** sayfasında **Yeni kural**'a bas: hedef klasörü yaz, istediğin koşulları doldur (boş bırakılan koşula bakılmaz, doldurulanların hepsi sağlanmalı). Kuralları oklarla sıralayabilir, anahtarla geçici olarak kapatabilirsin.
+
+**Kopyalar** sayfasında **Kopyaları ara**'ya bas. Her grupta bir dosya "Asıl" olarak yerinde kalır (kopya adı taşımayan ve en eski olan seçilir); taşımak istemediğin kopyaların işaretini kaldırıp **Kopyaları taşı**'ya bas.
 
 ## Kategoriler
 
@@ -80,6 +95,27 @@ Kendi listeni **Kategoriler → İçe aktar** ile yükleyebilirsin. En basit bi�
 
 Uygulamanın kendi **Dışa aktar** çıktısı da geri yüklenebilir.
 
+## Kurallar dosyası (komut satırı için)
+
+Arayüzde yazılan kurallar `settings.json` içinde durur. Komut satırında `-rules` ile ayrı bir dosya verilebilir:
+
+```json
+[
+  { "name": "Faturalar", "namePattern": "fatura", "folder": "Faturalar" },
+  { "name": "Eski kurulumlar", "exts": [".exe", ".msi"], "olderThanDays": 30, "folder": "Eski Kurulumlar" },
+  { "name": "Büyük dosyalar", "minSizeMB": 500, "folder": "Büyük Dosyalar", "enabled": false }
+]
+```
+
+| Alan | Anlamı |
+|---|---|
+| `namePattern` | Dosya adı. `*` ve `?` joker olarak kullanılabilir; joker yoksa "adında geçiyor mu" diye bakılır. Büyük/küçük harf fark etmez. |
+| `exts` | Sadece bu uzantılar |
+| `minSizeMB` | En az bu kadar MB |
+| `olderThanDays` | Son değişme tarihi bu kadar günden eski |
+| `folder` | Hedef klasör (zorunlu) |
+| `enabled` | `false` ise kural uygulanmaz (yazılmazsa açık sayılır) |
+
 ## Komut satırı
 
 Pencere açmadan da çalışır:
@@ -96,6 +132,8 @@ Pencere açmadan da çalışır:
 | `-subdirs` | Alt klasörleri de tarar |
 | `-preserve-structure` | Alt klasör yapısını kategori klasörü altında korur |
 | `-config` | Özel kategori JSON dosyasının yolu |
+| `-rules` | Ad/boyut/yaş kurallarının JSON dosyası (yukarıda örnek var) |
+| `-duplicates` | Taşıma yapmaz, içeriği aynı olan dosyaları listeler |
 | `-log` | Log dosyası (varsayılan `organizer.log`) |
 
 ## Veriler nerede?
@@ -109,6 +147,8 @@ main.go            giriş noktası, komut satırı modu
 main_wails.go      Wails penceresi
 app.go             arayüzün çağırdığı Go fonksiyonları
 categories.go      kategori okuma/yazma
+rules.go           ad / boyut / yaş kuralları
+duplicates.go      kopya dosya bulma
 fileops.go         tarama, taşıma, isim çakışması
 history.go         geçmiş ve geri alma
 watcher.go         klasör izleme (otomatik taşıma)
@@ -118,6 +158,7 @@ autostart_*.go     Windows açılışında başlatma
 notify_*.go        Windows bildirimleri
 hidden_*.go        gizli/sistem dosyası tespiti
 frontend/          HTML, CSS, JS ve fontlar
+.github/workflows/ testler ve otomatik sürüm derleme
 ```
 
 ## Teşekkürler
