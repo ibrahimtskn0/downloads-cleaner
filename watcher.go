@@ -43,6 +43,7 @@ func (w *Watcher) Paused() bool {
 type watcherOptions struct {
 	Root              string
 	Cats              Categories
+	Rules             []Rule // ad/boyut/yaş kuralları (rules.go); uzantıdan önce denenir
 	Skip              skipOptions
 	PreserveStructure bool
 	Recursive         bool // true: alt klasörleri de izle; false: sadece en üst klasör
@@ -211,14 +212,15 @@ func startWatcher(opts watcherOptions) (*Watcher, error) {
 				if shouldSkip(path, name, opts.Skip) {
 					continue
 				}
-				if _, statErr := os.Stat(path); statErr != nil {
+				info, statErr := os.Stat(path)
+				if statErr != nil {
 					continue
 				}
 				rel, relErr := filepath.Rel(root, path)
 				if relErr != nil {
 					continue
 				}
-				category := getTargetFolder(name, opts.Cats)
+				category := resolveCategory(path, name, info, opts.Cats, opts.Rules, time.Now())
 				var destRel string
 				if opts.PreserveStructure {
 					destRel = filepath.Join(category, rel)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // skipExts: yarım inen (henüz tamamlanmamış) indirmelere ait, asla
@@ -99,16 +100,27 @@ type PlanItem struct {
 // preserveStructure: true ise dosya, kategori klasörü ALTINDA kendi alt
 // klasör yapısını korur (örn. "eski/foto.jpg" -> "Images/eski/foto.jpg").
 // false ise tüm dosyalar düz biçimde kategori klasörünün köküne taşınır.
-func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categories, manageDirs map[string]bool, skip skipOptions) ([]PlanItem, error) {
+// rules: Kurallar sayfasındaki ad/boyut/yaş kuralları (bkz. rules.go);
+// eşleşen ilk kural uzantı kategorisinden önce gelir. nil verilebilir.
+func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categories, rules []Rule, manageDirs map[string]bool, skip skipOptions) ([]PlanItem, error) {
 	rels, err := collectFiles(root, includeSubdirs, manageDirs, skip)
 	if err != nil {
 		return nil, err
 	}
 
+	now := time.Now()
 	plan := make([]PlanItem, 0, len(rels))
 	for _, rel := range rels {
 		base := filepath.Base(rel)
-		category := getTargetFolder(base, cats)
+		fullPath := filepath.Join(root, rel)
+
+		// Boyut ve tarih bilgisini bir kere alıp hem kurallar hem de
+		// önizlemedeki boyut için kullanıyoruz.
+		var info os.FileInfo
+		if st, statErr := os.Stat(fullPath); statErr == nil {
+			info = st
+		}
+		category := resolveCategory(fullPath, base, info, cats, rules, now)
 
 		var destRel string
 		if preserveStructure {
@@ -118,7 +130,7 @@ func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categor
 		}
 
 		var size int64
-		if info, statErr := os.Stat(filepath.Join(root, rel)); statErr == nil {
+		if info != nil {
 			size = info.Size()
 		}
 

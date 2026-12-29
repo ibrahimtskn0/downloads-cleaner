@@ -725,6 +725,28 @@ select {
   border-radius: 14px; background: var(--surface2); color: var(--muted);
   font-size: 12px; font-weight: 700;
 }
+/* Kurallar sayfası */
+.rule-editor { display: flex; flex-direction: column; gap: 14px; }
+.rule-editor h2 { margin: 0; font-size: 15px; }
+.rule-editor .hint { font-size: 12px; color: var(--muted); }
+.rule-row { height: auto; min-height: 76px; padding: 12px 16px; }
+.rule-row .meta .detail { white-space: normal; }
+.rule-row .icon-btn {
+  width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted);
+}
+.rule-row .icon-btn:hover { background: var(--surface2); color: var(--text); }
+.rule-row .icon-btn:disabled { opacity: .35; cursor: default; }
+.rule-row .icon-btn svg { width: 16px; height: 16px; }
+.rule-row .btn-secondary { width: auto; padding: 0 14px; }
+.rule-row.disabled .meta { opacity: .55; }
+
+/* Kopyalar sayfası */
+.dup-keep-badge {
+  flex: none; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700;
+  background: var(--success-tint); color: var(--success);
+}
+
 .history-empty { padding: 40px 0; text-align: center; color: var(--muted); font-size: 14px; }
 .history-footnote { margin: 0; font-size: 12px; color: var(--muted); }
 

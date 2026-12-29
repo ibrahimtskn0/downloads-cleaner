@@ -36,6 +36,10 @@ const ICONS = {
   alertTriangle: svg('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'),
   info: svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'),
   zap: svg('<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>'),
+  filter: svg('<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>'),
+  copy: svg('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+  arrowUp: svg('<path d="m18 15-6-6-6 6"/>'),
+  arrowDown: svg('<path d="m6 9 6 6 6-6"/>'),
   plus: svg('<path d="M12 5v14"/><path d="M5 12h14"/>'),
 };
 

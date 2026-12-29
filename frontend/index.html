@@ -14,10 +14,12 @@
     </div>
     <button class="nav-row active" data-page="edit" id="navEdit"></button>
     <button class="nav-row" data-page="categories" id="navCategories"></button>
+    <button class="nav-row" data-page="rules" id="navRules"></button>
+    <button class="nav-row" data-page="duplicates" id="navDuplicates"></button>
     <button class="nav-row" data-page="history" id="navHistory"></button>
     <button class="nav-row" data-page="settings" id="navSettings"></button>
     <div class="sidebar-spacer"></div>
-    <div class="sidebar-footer">v2.0 · Go + Wails</div>
+    <div class="sidebar-footer">v2.1 · Go + Wails</div>
   </nav>
 
   <main class="main">
@@ -49,7 +51,8 @@
 
       <div class="found-header">
         <h2>Bulunanlar</h2>
-        <button class="link" id="btnRulesLink">Kurallar: Kategoriler sayfası</button>
+        <button class="link" id="btnRulesLink">Uzantılar: Kategoriler</button>
+        <button class="link" id="btnRulesLink2">Ad, boyut, yaş: Kurallar</button>
       </div>
       <div class="category-grid" id="categoryGrid"></div>
 
@@ -131,6 +134,40 @@
       <div class="categories-body">
         <nav class="categories-list" id="categoriesList"></nav>
         <section class="category-detail" id="categoryDetail"></section>
+      </div>
+    </section>
+
+    <!-- Kurallar (ad / boyut / yaş) -->
+    <section class="page hidden" id="page-rules">
+      <div class="page-header">
+        <div class="grow">
+          <h1>Kurallar</h1>
+          <p>Dosyayı adına, boyutuna ya da yaşına göre kendi klasörüne gönder. Kurallar uzantıdan önce denenir, ilk eşleşen kazanır.</p>
+        </div>
+        <button class="btn-primary" id="btnNewRule"></button>
+      </div>
+      <section class="card rule-editor hidden" id="ruleEditor"></section>
+      <div class="card history-card" id="rulesCard" style="padding:0"></div>
+      <p class="history-footnote">Bir kuralda doldurduğun tüm koşullar sağlanmalı. Örnek: uzantı .exe ve 30 günden eski ise "Eski Kurulumlar"a.</p>
+    </section>
+
+    <!-- Kopyalar -->
+    <section class="page hidden" id="page-duplicates">
+      <div class="page-header">
+        <div class="grow">
+          <h1>Kopyalar</h1>
+          <p>İçeriği birebir aynı olan dosyaları bul. Fazla kopyalar silinmez, Duplicates klasörüne taşınır ve geri alınabilir.</p>
+        </div>
+        <button class="btn-ghost" id="btnFindDuplicates"></button>
+      </div>
+      <div class="stat-grid" id="dupStatGrid"></div>
+      <div class="preview-list" id="dupList"></div>
+      <div class="bottom-bar">
+        <div class="text-block">
+          <span class="title" id="dupSelectedTitle">Henüz aranmadı</span>
+          <span class="subtitle">Her grupta bir dosya asıl olarak yerinde kalır. Kopya adı taşımayan ve en eski olan asıl seçilir.</span>
+        </div>
+        <button class="btn-primary" id="btnMoveDuplicates"></button>
       </div>
     </section>
 

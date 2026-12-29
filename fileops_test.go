@@ -146,7 +146,7 @@ func TestBuildPlanFlatVsPreserveStructure(t *testing.T) {
 	cats := Categories{".jpg": "Images"}
 	managed := makeManagedSet(cats)
 
-	flatPlan, err := buildPlan(root, true, false, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
+	flatPlan, err := buildPlan(root, true, false, cats, nil, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestBuildPlanFlatVsPreserveStructure(t *testing.T) {
 		t.Fatalf("düz mod hedefi beklenen %q, alınan %q", wantFlat, flatPlan[0].DestPath)
 	}
 
-	structuredPlan, err := buildPlan(root, true, true, cats, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
+	structuredPlan, err := buildPlan(root, true, true, cats, nil, managed, skipOptions{SkipHalfDownloads: true, SkipHidden: true})
 	if err != nil {
 		t.Fatal(err)
 	}
