@@ -7,6 +7,11 @@
 <link rel="stylesheet" href="css/sistem.css" />
 </head>
 <body>
+<div id="titlebar">
+  <button class="window-btn" id="btnMinimise" tabindex="-1"></button>
+  <button class="window-btn" id="btnMaximise" tabindex="-1"></button>
+  <button class="window-btn close" id="btnClose" tabindex="-1"></button>
+</div>
 <div id="app">
   <nav class="sidebar">
     <div class="sidebar-brand">
@@ -20,7 +25,7 @@
     <button class="nav-row" data-page="history" id="navHistory"></button>
     <button class="nav-row" data-page="settings" id="navSettings"></button>
     <div class="sidebar-spacer"></div>
-    <div class="sidebar-footer">v2.1 · Go + Wails</div>
+    <div class="sidebar-footer">v2.1.0 · Go + Wails</div>
   </nav>
 
   <main class="main">
@@ -275,6 +280,7 @@
 
 <script src="js/icons.js"></script>
 <script src="js/theme.js"></script>
+<script src="js/window.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

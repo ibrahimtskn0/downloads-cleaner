@@ -1,7 +1,7 @@
 # Her push ve PR'da testleri çalıştırır; "v" ile başlayan bir etiket
 # (ör. v2.1.0) gönderilince Windows exe'sini derleyip Releases'a yükler.
 #
-# Yeni sürüm çıkarmak için:
+# Yeni sürüm çıkarmak için (önce SURUMLER.md'ye bölümünü ekle):
 #   git tag v2.1.0
 #   git push origin v2.1.0
 name: CI
@@ -59,15 +59,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: downloads-cleaner-windows
-      # Sürüm yoksa oluşturur (notlar commit'lerden), varsa exe'yi günceller.
+      # Sürüm yoksa oluşturur (notlar SURUMLER.md'den, bölüm yoksa commit'lerden), varsa exe'yi günceller.
       - name: Releases'a yükle
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          awk -v title="## $TAG" '/^## /{on=($0==title);next} on' SURUMLER.md > notlar.md
+          if [ -s notlar.md ]; then notes=(--notes-file notlar.md); else notes=(--generate-notes); fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Downloads Cleaner $TAG" "${notes[@]}"
           gh release upload "$TAG" downloads-cleaner.exe --repo "$GITHUB_REPOSITORY" --clobber

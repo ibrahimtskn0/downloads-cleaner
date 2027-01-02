@@ -40,6 +40,7 @@ func startWails(trayOnly bool) {
 			MinWidth:      760,
 			MinHeight:     520,
 			DisableResize: false,
+			Frameless:     true, // başlık çubuğunu sayfa çizer (frontend/js/window.js)
 			AssetServer: &assetserver.Options{
 				Assets: webAssets,
 			},

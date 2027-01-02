@@ -148,6 +148,32 @@ input, select { font-family: inherit; }
 
 #app { display: flex; width: 100%; height: 100%; min-height: 0; }
 
+/* ---------- Üst şerit: pencerenin başlık çubuğu ---------- */
+
+/* Kenar çubuğunun ve diyalogların da üstünde durur; boş yerinden pencere sürüklenir. */
+#titlebar {
+  --wails-draggable: drag;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 60;
+  height: 32px;
+  display: flex;
+  justify-content: flex-end;
+}
+.window-btn {
+  --wails-draggable: no-drag;
+  display: grid;
+  place-content: center;
+  width: 46px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.window-btn svg { width: 10px; height: 10px; }
+.window-btn:hover { background: var(--surface2); color: var(--text); }
+.window-btn.close:hover { background: #C42B1C; color: #FFFFFF; }
+
 /* ---------- Kenar (sidebar) ---------- */
 
 .sidebar {
@@ -165,6 +191,7 @@ input, select { font-family: inherit; }
 }
 
 .sidebar-brand {
+  --wails-draggable: drag;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -220,7 +247,7 @@ input, select { font-family: inherit; }
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 24px 28px;
+  padding: 40px 28px 24px; /* üstte pencere düğmelerinin şeridi var */
   overflow: hidden;
 }
 

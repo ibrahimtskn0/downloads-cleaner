@@ -1,7 +1,7 @@
 /* Sistem teması: style.css'in üstüne binen tek katman. Klasik temalarda etkisizdir.
    Her palet yalnızca üç renktir (zemin, vurgu, parlak) ve theme.js tarafından html'e
    yazılır. Kalan bütün tonlar burada Windows temasındaki oranlarla karıştırılır:
-   panel %8, başlık %14, merkez %27. Başlık çubuğunu aynı oranlarla theme.go boyar. */
+   panel %8, başlık %14, merkez %27. Pencerenin çerçevesini aynı oranlarla theme.go boyar. */
 
 @font-face { font-family: "Chakra Petch"; src: url("../fonts/ChakraPetch-SemiBold.ttf") format("truetype"); font-weight: 600; }
 @font-face { font-family: "Chakra Petch"; src: url("../fonts/ChakraPetch-Bold.ttf") format("truetype"); font-weight: 700; }
@@ -83,7 +83,9 @@ html[data-theme^="sistem-"] {
     border: 1px solid var(--sys-accent); border-radius: var(--radius);
     box-shadow: 0 0 16px var(--sys-glow), inset 0 0 22px color-mix(in srgb, var(--sys-accent) 12%, transparent);
   }
-  & .main { padding: 22px 24px 20px; }
+  & .main { padding: 40px 24px 20px; }
+  & .window-btn:hover { background: var(--primary-tint); color: var(--sys-bright); }
+  & .window-btn.close:hover { background: var(--danger); color: var(--sys-base); }
   & .sidebar-brand { padding: 2px 2px 16px; gap: 10px; }
   & .sidebar-brand .icon-square { width: 42px; height: 42px; flex-basis: 42px; color: var(--sys-bright); }
   & .nav-row { border: 1px solid transparent; font-weight: 600; color: var(--muted); }

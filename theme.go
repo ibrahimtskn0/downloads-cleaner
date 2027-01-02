@@ -11,7 +11,7 @@ import (
 )
 
 // Bu dosya Sistem temasının Go tarafıdır: hazır paletler ve pencerenin
-// sayfa dışında kalan yerleri (başlık çubuğu, sayfa yüklenene kadar görünen
+// sayfa dışında kalan yerleri (kenar çizgisi, sayfa yüklenene kadar görünen
 // zemin). Sayfanın kendisini frontend/css/sistem.css boyar.
 
 // ThemePalette: her palet üç renktir (zemin, vurgu, parlak); diğer bütün
@@ -98,34 +98,31 @@ func windowBackground(s Settings) rgb {
 	return rgb{244, 245, 249} // style.css'teki açık --bg
 }
 
-// defaultTitleColor: DWMWA_COLOR_DEFAULT, yani Windows'un kendi rengi.
-const defaultTitleColor int32 = -1
+// defaultFrameColor: DWMWA_COLOR_DEFAULT, yani Windows'un kendi rengi.
+const defaultFrameColor int32 = -1
 
-// titleBar: Wails bu nesneyi pencere her öne gelip arkada kaldığında yeniden
-// okur; renkleri burada değiştirmek açık pencere için de yeterlidir.
-var titleBar = &windows.ThemeSettings{}
+// windowFrame: Wails bu nesneyi pencere her öne gelip arkada kaldığında
+// yeniden okur; renkleri burada değiştirmek açık pencere için de yeterlidir.
+var windowFrame = &windows.ThemeSettings{}
 
-// setTitleBar: başlık çubuğunun renklerini ayarlar, kullanılacak Windows
-// temasını döndürür. Özel renkler Windows 11 ister, 10'da etkisizdir.
-func setTitleBar(s Settings) windows.Theme {
+// setWindowFrame: pencerenin ince kenar çizgisini ayarlar, kullanılacak
+// Windows temasını döndürür. Özel renk Windows 11 ister, 10'da etkisizdir.
+// Başlık çubuğunu sayfa çizdiği için onun renkleri hep varsayılanda kalır.
+func setWindowFrame(s Settings) windows.Theme {
+	const d = defaultFrameColor
+	*windowFrame = windows.ThemeSettings{
+		DarkModeTitleBar: d, DarkModeTitleText: d, DarkModeBorder: d,
+		DarkModeTitleBarInactive: d, DarkModeTitleTextInactive: d, DarkModeBorderInactive: d,
+		LightModeTitleBar: d, LightModeTitleText: d, LightModeBorder: d,
+		LightModeTitleBarInactive: d, LightModeTitleTextInactive: d, LightModeBorderInactive: d,
+	}
 	colors, ok := sistemColors(s)
 	if !ok {
-		const d = defaultTitleColor
-		*titleBar = windows.ThemeSettings{
-			DarkModeTitleBar: d, DarkModeTitleText: d, DarkModeBorder: d,
-			DarkModeTitleBarInactive: d, DarkModeTitleTextInactive: d, DarkModeBorderInactive: d,
-			LightModeTitleBar: d, LightModeTitleText: d, LightModeBorder: d,
-			LightModeTitleBarInactive: d, LightModeTitleTextInactive: d, LightModeBorderInactive: d,
-		}
 		return windows.SystemDefault
 	}
-	base, accent, bright := colors[0], colors[1], colors[2]
-	bar := mixColors(base, accent, 14).winColor()
-	titleBar.DarkModeTitleBar, titleBar.DarkModeTitleBarInactive = bar, bar
-	titleBar.DarkModeTitleText = bright.winColor()
-	titleBar.DarkModeTitleTextInactive = mixColors(base, bright, 66).winColor()
-	titleBar.DarkModeBorder = mixColors(base, accent, 50).winColor()
-	titleBar.DarkModeBorderInactive = mixColors(base, accent, 27).winColor()
+	base, accent := colors[0], colors[1]
+	windowFrame.DarkModeBorder = mixColors(base, accent, 50).winColor()
+	windowFrame.DarkModeBorderInactive = mixColors(base, accent, 27).winColor()
 	return windows.Dark
 }
 
@@ -135,8 +132,8 @@ func applySavedTheme(opts *options.App) *options.App {
 	bg := windowBackground(s)
 	opts.BackgroundColour = options.NewRGB(bg.r, bg.g, bg.b)
 	opts.Windows = &windows.Options{
-		Theme:                setTitleBar(s),
-		CustomTheme:          titleBar,
+		Theme:                setWindowFrame(s),
+		CustomTheme:          windowFrame,
 		IsZoomControlEnabled: true, // Windows seçenekleri verilince Wails bunu kapatıyor
 	}
 	return opts
@@ -147,7 +144,7 @@ func updateWindowTheme(ctx context.Context, s Settings) {
 	if ctx == nil {
 		return
 	}
-	if setTitleBar(s) == windows.Dark {
+	if setWindowFrame(s) == windows.Dark {
 		runtime.WindowSetDarkTheme(ctx)
 	} else {
 		runtime.WindowSetSystemDefaultTheme(ctx)

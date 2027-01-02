@@ -1212,6 +1212,7 @@ async function init() {
   await waitForWails();
   App = window.go.main.App;
 
+  wireWindowButtons();
   renderStaticIcons();
   wireStaticEvents();
   wireRuntimeEvents();

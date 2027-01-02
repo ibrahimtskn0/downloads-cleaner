@@ -52,7 +52,7 @@ func TestThemePalettesAreValid(t *testing.T) {
 }
 
 // CSS'teki color-mix(in srgb, zemin, vurgu %14) ile aynı sonucu vermeli;
-// başlık çubuğu ile pencerenin içi ancak böyle aynı tonda olur.
+// kenar çizgisi ile pencerenin içi ancak böyle aynı tonda olur.
 func TestMixColors(t *testing.T) {
 	a, b := rgb{5, 8, 15}, rgb{61, 165, 255}
 	for percent, want := range map[int]rgb{0: a, 14: {13, 30, 49}, 100: b} {
@@ -69,8 +69,8 @@ func TestApplySavedTheme(t *testing.T) {
 	if want := options.NewRGB(244, 245, 249); !reflect.DeepEqual(opts.BackgroundColour, want) {
 		t.Errorf("kayıt yokken zemin %v olmalı, alınan %v", want, opts.BackgroundColour)
 	}
-	if opts.Windows.Theme != windows.SystemDefault || opts.Windows.CustomTheme.DarkModeTitleBar != defaultTitleColor {
-		t.Error("klasik temada başlık çubuğu Windows'un kendi renginde kalmalı")
+	if opts.Windows.Theme != windows.SystemDefault || opts.Windows.CustomTheme.DarkModeBorder != defaultFrameColor {
+		t.Error("klasik temada kenar çizgisi Windows'un kendi renginde kalmalı")
 	}
 	if !opts.Windows.IsZoomControlEnabled {
 		t.Error("Ctrl+tekerlek ile yakınlaştırma açık kalmalı")
@@ -85,17 +85,17 @@ func TestApplySavedTheme(t *testing.T) {
 	if want := options.NewRGB(5, 8, 15); !reflect.DeepEqual(opts.BackgroundColour, want) {
 		t.Errorf("zemin paletten gelmeli: beklenen %v, alınan %v", want, opts.BackgroundColour)
 	}
-	if got, want := opts.Windows.CustomTheme.DarkModeTitleBar, windows.RGB(13, 30, 49); got != want {
-		t.Errorf("başlık çubuğu %#x olmalı, alınan %#x", want, got)
+	if got, want := opts.Windows.CustomTheme.DarkModeBorder, windows.RGB(33, 87, 135); got != want {
+		t.Errorf("kenar çizgisi %#x olmalı, alınan %#x", want, got)
 	}
 	if opts.Windows.Theme != windows.Dark {
-		t.Error("Sistem temasında başlık çubuğu koyu olmalı")
+		t.Error("Sistem temasında pencere koyu olmalı")
 	}
 
-	// Klasik temaya dönünce başlık çubuğu da eski hâline dönmeli.
-	setTitleBar(Settings{Theme: "dark"})
-	if titleBar.DarkModeTitleBar != defaultTitleColor || titleBar.DarkModeBorder != defaultTitleColor {
-		t.Error("klasik temaya dönünce başlık çubuğu rengi sıfırlanmalı")
+	// Klasik temaya dönünce kenar çizgisi de eski hâline dönmeli.
+	setWindowFrame(Settings{Theme: "dark"})
+	if windowFrame.DarkModeBorder != defaultFrameColor {
+		t.Error("klasik temaya dönünce kenar çizgisi sıfırlanmalı")
 	}
 }
 

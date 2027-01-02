@@ -23,7 +23,7 @@ Go + [Wails v2](https://wails.io) ile yazıldı: dosya işleri Go'da, arayüz ex
 - **Otomatik taşıma:** Klasörü izler; yeni bir dosya inmesi bitince kendi kategorisine taşır ve bildirim gösterir.
 - **Arka planda çalışma:** Pencereyi kapatınca sistem tepsisine iner; arayüz süreçleri (WebView2) kapanır, izleme sürer. İstersen Windows açılışında pencere açmadan, yalnızca tepside başlar.
 - **Alt klasörler:** İstersen alt klasörleri de tarar, istersen alt klasör yapısını koruyarak taşır.
-- **Temalar:** Windows'a uyan, açık ve koyu görünümün yanında beş hazır Sistem paleti (mavi, kırmızı, mor, yeşil, altın) var; zemin, vurgu ve parlak renkleri kendin de seçebilirsin. Ayarlar'dan değişir, başlık çubuğu da temaya uyar.
+- **Temalar:** Windows'a uyan, açık ve koyu görünümün yanında beş hazır Sistem paleti (mavi, kırmızı, mor, yeşil, altın) var; zemin, vurgu ve parlak renkleri kendin de seçebilirsin. Ayarlar'dan değişir; üst bar uygulamanın içinde olduğu için o da temaya uyar.
 - **Pencere boyutuna uyan arayüz.**
 - **Komut satırı modu** (aşağıda).
 
@@ -54,7 +54,7 @@ Testler:
 go test ./...
 ```
 
-Her push'ta testler GitHub Actions'ta Windows ve Linux'ta çalışır. `v` ile başlayan bir etiket gönderince (ör. `git tag v2.1.0` ve `git push origin v2.1.0`) Windows exe'si otomatik derlenip [Releases](https://github.com/ibrahimtskn0/downloads-cleaner/releases)'a yüklenir.
+Her push'ta testler GitHub Actions'ta Windows ve Linux'ta çalışır. `v` ile başlayan bir etiket gönderince (ör. `git tag v2.1.0` ve `git push origin v2.1.0`) Windows exe'si otomatik derlenip [Releases](https://github.com/ibrahimtskn0/downloads-cleaner/releases)'a yüklenir; sürüm notu [SURUMLER.md](SURUMLER.md)'deki aynı adlı bölümden gelir.
 
 ## Kullanım
 
@@ -157,12 +157,13 @@ fileops.go         tarama, taşıma, isim çakışması
 history.go         geçmiş ve geri alma
 watcher.go         klasör izleme (otomatik taşıma)
 settings.go        ayarlar
-theme.go           hazır paletler, başlık çubuğu rengi
+theme.go           hazır paletler, pencere zemini ve kenar rengi
 tray.go            sistem tepsisi
 autostart_*.go     Windows açılışında başlatma
 notify_*.go        Windows bildirimleri
 hidden_*.go        gizli/sistem dosyası tespiti
 frontend/          HTML, CSS, JS ve fontlar
+SURUMLER.md        sürüm notları
 .github/workflows/ testler ve otomatik sürüm derleme
 ```
 
