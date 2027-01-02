@@ -150,6 +150,8 @@ func startWatcher(opts watcherOptions) (*Watcher, error) {
 		batcher: newMoveBatcher(root, 3*time.Second, opts.OnBatchMoved),
 	}
 	stop := w.stop
+	// pending'e iki goroutine de erişir: biri olayları okur, diğeri taşır.
+	var pendingMu sync.Mutex
 	pending := make(map[string]bool)
 	pendingCh := make(chan string, 64)
 
@@ -166,6 +168,14 @@ func startWatcher(opts watcherOptions) (*Watcher, error) {
 				if ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) == 0 {
 					continue
 				}
+				// İndirme sürerken aynı dosya için yüzlerce yazma olayı gelir;
+				// zaten bekleyen dosya için diske hiç sorulmaz.
+				pendingMu.Lock()
+				waiting := pending[ev.Name]
+				pendingMu.Unlock()
+				if waiting {
+					continue
+				}
 				info, statErr := os.Stat(ev.Name)
 				if statErr != nil {
 					continue
@@ -178,15 +188,17 @@ func startWatcher(opts watcherOptions) (*Watcher, error) {
 					}
 					continue
 				}
-				if pending[ev.Name] {
-					continue
-				}
+				pendingMu.Lock()
 				pending[ev.Name] = true
-				go func(path string) {
-					// İndirme tamamlanana kadar bekle.
-					time.Sleep(time.Duration(delay) * time.Second)
-					pendingCh <- path
-				}(ev.Name)
+				pendingMu.Unlock()
+				// İndirme tamamlanana kadar bekle.
+				path := ev.Name
+				time.AfterFunc(time.Duration(delay)*time.Second, func() {
+					select {
+					case pendingCh <- path:
+					case <-stop:
+					}
+				})
 			case err, ok := <-fw.Errors:
 				if !ok {
 					return
@@ -204,7 +216,9 @@ func startWatcher(opts watcherOptions) (*Watcher, error) {
 			case <-stop:
 				return
 			case path := <-pendingCh:
+				pendingMu.Lock()
 				delete(pending, path)
+				pendingMu.Unlock()
 				if w.Paused() {
 					continue
 				}

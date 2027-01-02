@@ -7,6 +7,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // Bu dosya, arayüzü (eskiden Fyne ile) başlatan gui.go'nun yerini alır.
@@ -17,7 +18,9 @@ import (
 //go:embed all:frontend
 var assets embed.FS
 
-func startWails() {
+// startWails: uygulamayı başlatır. trayOnly ise pencere açılmaz, uygulama
+// sistem tepsisinde bekler (Windows açılışında böyle başlar).
+func startWails(trayOnly bool) {
 	app := NewApp()
 
 	// Embed, "frontend/index.html" gibi klasör önekiyle gömüyor; Wails'in
@@ -28,24 +31,36 @@ func startWails() {
 		return
 	}
 
-	err = wails.Run(applySavedTheme(&options.App{
-		Title:             "Downloads Cleaner",
-		Width:             1040,
-		Height:            680,
-		MinWidth:          760,
-		MinHeight:         520,
-		DisableResize:     false,
-		HideWindowOnClose: true, // pencere kapatma (X) düğmesi, çıkış yerine tepsiye gizler
-		AssetServer: &assetserver.Options{
-			Assets: webAssets,
-		},
-		OnStartup:  app.OnStartup,
-		OnShutdown: app.OnShutdown,
-		Bind: []interface{}{
-			app,
-		},
-	}))
-	if err != nil {
+	// Pencere her açılışta bununla sıfırdan kurulur (bkz. window.go).
+	app.window = newWindowManager(func() error {
+		return wails.Run(applySavedTheme(&options.App{
+			Title:         "Downloads Cleaner",
+			Width:         1040,
+			Height:        680,
+			MinWidth:      760,
+			MinHeight:     520,
+			DisableResize: false,
+			AssetServer: &assetserver.Options{
+				Assets: webAssets,
+			},
+			OnStartup:     app.OnStartup,
+			OnBeforeClose: app.OnBeforeClose,
+			Bind: []interface{}{
+				app,
+			},
+		}))
+	}, runtime.WindowShow, runtime.Quit)
+
+	// Uygulama zaten çalışıyorsa ikinci kopya aynı dosyaları taşımaya
+	// kalkmasın; açık olanın penceresini gösterip çıkar.
+	if !claimSingleInstance("DownloadsCleaner", !trayOnly, app.window.requestShow) {
+		return
+	}
+
+	app.start()
+	defer app.shutdown()
+
+	if err := app.window.loop(trayOnly); err != nil {
 		println("Hata:", err.Error())
 	}
 }

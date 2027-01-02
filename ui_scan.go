@@ -1,10 +1,5 @@
 package main
 
-import (
-	"os"
-	"path/filepath"
-)
-
 // scanResult: bir klasör taramasının Düzenle ve Önizleme sayfalarında
 // gösterilecek tüm özeti: taşınacak dosyaların planı, atlanan (yarım
 // indirme/gizli) dosya sayısı ve boyutu.
@@ -15,51 +10,24 @@ type scanResult struct {
 	SkippedSize  int64
 }
 
-// runScan: root klasörünü tarar. buildPlan ile taşınacak dosyaların
-// planını çıkarır; ayrıca shouldSkip filtresi uygulanmadan TÜM dosyaları
-// da sayıp plandakilerle farkını alarak "Atlanacak" kartının sayısını ve
-// boyutunu hesaplar.
+// runScan: root klasörünü bir kez tarar; hem taşınacak dosyaların planını
+// hem de "Atlanacak" kartının sayısını ve boyutunu çıkarır.
 func runScan(root string, includeSubdirs, preserveStructure bool, cats Categories, rules []Rule, skip skipOptions) (scanResult, error) {
-	managed := managedSetWithRules(cats, rules)
-
-	plan, err := buildPlan(root, includeSubdirs, preserveStructure, cats, rules, managed, skip)
+	files, err := scanFiles(root, includeSubdirs, managedSetWithRules(cats, rules), skip)
 	if err != nil {
 		return scanResult{}, err
 	}
 
-	allRels, err := collectAllFiles(root, includeSubdirs, managed)
-	if err != nil {
-		return scanResult{}, err
-	}
-
-	inPlan := make(map[string]bool, len(plan))
-	var totalSize int64
-	for _, p := range plan {
-		inPlan[p.RelPath] = true
-		totalSize += p.Size
-	}
-
-	var skippedCount int
-	var skippedSize int64
-	for _, rel := range allRels {
-		if inPlan[rel] {
-			continue
-		}
-		skippedCount++
-		if info, statErr := os.Stat(filepath.Join(root, rel)); statErr == nil {
-			skippedSize += info.Size()
+	res := scanResult{Plan: planFiles(root, files, preserveStructure, cats, rules)}
+	for _, f := range files {
+		if f.Skip {
+			res.SkippedCount++
+			res.SkippedSize += f.Size
+		} else {
+			res.TotalSize += f.Size
 		}
 	}
-
-	return scanResult{Plan: plan, TotalSize: totalSize, SkippedCount: skippedCount, SkippedSize: skippedSize}, nil
-}
-
-// collectAllFiles: collectFiles ile aynı klasör/alt klasör tarama
-// mantığını kullanır ama shouldSkip filtresini uygulamaz (sadece
-// desktop.ini/thumbs.db hariç); "Atlanacak" sayısını (taranan toplam -
-// taşınacak) hesaplamak için kullanılır.
-func collectAllFiles(root string, includeSubdirs bool, manageDirs map[string]bool) ([]string, error) {
-	return collectFiles(root, includeSubdirs, manageDirs, skipOptions{})
+	return res, nil
 }
 
 // categoryGroup: Düzenle/Önizleme sayfalarında kategoriye göre gruplanmış

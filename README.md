@@ -21,7 +21,7 @@ Go + [Wails v2](https://wails.io) ile yazıldı: dosya işleri Go'da, arayüz ex
 - **Kurallar:** Uzantıya ek olarak dosyanın adına, boyutuna ve yaşına göre kural yaz. Örnek: adında "fatura" geçenler `Faturalar`'a, 30 günden eski `.exe`'ler `Eski Kurulumlar`'a, 500 MB üstü her şey `Büyük Dosyalar`'a. Kurallar uzantıdan önce, yukarıdan aşağıya denenir.
 - **Kopyalar:** İçeriği birebir aynı dosyaları (ör. `rapor.pdf` ve `rapor(1).pdf`) bulur, ne kadar yer kapladıklarını gösterir. Fazla kopyalar silinmez, `Duplicates` klasörüne taşınır ve Geçmiş'ten geri alınabilir.
 - **Otomatik taşıma:** Klasörü izler; yeni bir dosya inmesi bitince kendi kategorisine taşır ve bildirim gösterir.
-- **Arka planda çalışma:** Pencereyi kapatınca sistem tepsisine iner. İstersen Windows açılışında başlar.
+- **Arka planda çalışma:** Pencereyi kapatınca sistem tepsisine iner; arayüz süreçleri (WebView2) kapanır, izleme sürer. İstersen Windows açılışında pencere açmadan, yalnızca tepside başlar.
 - **Alt klasörler:** İstersen alt klasörleri de tarar, istersen alt klasör yapısını koruyarak taşır.
 - **Temalar:** Windows'a uyan, açık ve koyu görünümün yanında beş hazır Sistem paleti (mavi, kırmızı, mor, yeşil, altın) var; zemin, vurgu ve parlak renkleri kendin de seçebilirsin. Ayarlar'dan değişir, başlık çubuğu da temaya uyar.
 - **Pencere boyutuna uyan arayüz.**
@@ -136,16 +136,19 @@ Pencere açmadan da çalışır:
 | `-rules` | Ad/boyut/yaş kurallarının JSON dosyası (yukarıda örnek var) |
 | `-duplicates` | Taşıma yapmaz, içeriği aynı olan dosyaları listeler |
 | `-log` | Log dosyası (varsayılan `organizer.log`) |
+| `-tray` | Arayüzü pencere açmadan, yalnızca sistem tepsisinde başlatır (Windows açılışında kullanılır) |
 
 ## Veriler nerede?
 
-Ayarlar ve geçmiş `%APPDATA%\downloads-cleaner\` altında tutulur (`settings.json`, `history.json`). Uygulamayı tamamen kaldırmak için exe'yi ve bu klasörü silmen yeterli; Windows açılışında başlama açıksa önce Ayarlar'dan kapat.
+Ayarlar ve geçmiş `%APPDATA%\downloads-cleaner\` altında tutulur (`settings.json`, `history.json`, `downloads-cleaner.log`). Kategorilerde yaptığın değişiklikler, exe'nin yanında bir `categories.json` varsa ona, yoksa yine bu klasöre yazılır. Uygulamayı tamamen kaldırmak için exe'yi ve bu klasörü silmen yeterli; Windows açılışında başlama açıksa önce Ayarlar'dan kapat.
 
 ## Proje yapısı
 
 ```
 main.go            giriş noktası, komut satırı modu
 main_wails.go      Wails penceresi
+window.go          pencerenin açılıp kapanması
+instance_*.go      tek kopya çalışma
 app.go             arayüzün çağırdığı Go fonksiyonları
 categories.go      kategori okuma/yazma
 rules.go           ad / boyut / yaş kuralları

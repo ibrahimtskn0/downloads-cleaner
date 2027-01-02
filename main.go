@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// trayFlag: Windows açılışında uygulamaya verilen parametre (bkz.
+// autostart_windows.go).
+const trayFlag = "tray"
+
 func main() {
 	// Kullanım örneği:
 	// go run . -cli -dir "C:\Users\Feas\Downloads" -dryrun -subdirs -config ".\categories.json" -log ".\organizer.log"
@@ -25,10 +29,12 @@ func main() {
 	rulesPath := flag.String("rules", "", "Opsiyonel. Ad/boyut/yaş kurallarının JSON dosyası (README'de örnek var).")
 	dupFlag := flag.Bool("duplicates", false, "True ise taşıma yapmaz; içeriği aynı olan dosyaları (kopyaları) listeler.")
 
+	trayOnly := flag.Bool(trayFlag, false, "True ise pencere açılmadan, yalnızca sistem tepsisinde başlar.")
+
 	flag.Parse()
 
 	if !*cli {
-		startWails()
+		startWails(*trayOnly)
 		return
 	}
 
@@ -172,13 +178,15 @@ func printDuplicates(logger *log.Logger, root string, includeSubdirs bool, manag
 	logger.Printf("[INFO] %d grup bulundu, toplam boşa giden alan: %s. Hiçbir dosya taşınmadı.\n", len(groups), formatSize(wasted))
 }
 
-// openLogger: hem stdout'a hem de verilen dosyaya yazan bir logger açar.
+// openLogger: hem verilen dosyaya hem de stdout'a yazan bir logger açar.
+// Dosya önce gelir: pencereli derlemede stdout geçersizdir ve MultiWriter ilk
+// hatada durur.
 func openLogger(logFilePath string) (*log.Logger, io.Closer, error) {
 	f, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		return nil, nil, err
 	}
-	mw := io.MultiWriter(os.Stdout, f)
+	mw := io.MultiWriter(f, os.Stdout)
 	logger := log.New(mw, "", log.LstdFlags)
 	return logger, f, nil
 }

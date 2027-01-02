@@ -1,19 +1,25 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"fyne.io/systray"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // Bu dosya, eskiden Fyne'ın desktop.App.SetSystemTrayMenu'süyle kurulan
 // sistem tepsisi menüsünün Wails karşılığıdır. Wails v2'nin kendi tepsi
 // desteği olmadığından fyne.io/systray (zaten dolaylı bağımlılık olarak
-// mevcuttu) bağımsız olarak kullanılıyor; pencereyi göstermek/gizlemek ve
-// uygulamadan çıkmak için Wails'in runtime paketi çağrılıyor.
+// mevcuttu) bağımsız olarak kullanılıyor; pencereyi açmak ve uygulamadan
+// çıkmak için windowManager (window.go) çağrılıyor.
+
+// trayIcon: tepsi simgesi (16-64 piksel boyutlarını içeren .ico).
+//
+//go:embed tray.ico
+var trayIcon []byte
 
 type trayController struct {
 	app *App
@@ -22,6 +28,7 @@ type trayController struct {
 	pauseItem  *systray.MenuItem
 	undoItem   *systray.MenuItem
 
+	mu      sync.Mutex // started ve menü güncellemelerini korur
 	started bool
 }
 
@@ -34,18 +41,22 @@ func newTrayController(app *App) *trayController {
 func (t *trayController) start() {
 	go func() {
 		runtime.LockOSThread()
+		waitForTaskbar()
 		systray.Run(t.onReady, func() {})
 	}()
 }
 
 func (t *trayController) stop() {
-	if t.started {
+	t.mu.Lock()
+	started := t.started
+	t.mu.Unlock()
+	if started {
 		systray.Quit()
 	}
 }
 
 func (t *trayController) onReady() {
-	t.started = true
+	systray.SetIcon(trayIcon)
 	systray.SetTitle("Downloads Cleaner")
 	systray.SetTooltip("Downloads Cleaner")
 
@@ -60,12 +71,16 @@ func (t *trayController) onReady() {
 	systray.AddSeparator()
 	quitItem := systray.AddMenuItem("Çıkış", "Uygulamadan çık")
 
+	// Öğeler hazır olmadan refreshStatus çalışmasın diye en sonda açılıyor.
+	t.mu.Lock()
+	t.started = true
+	t.mu.Unlock()
 	t.refreshStatus()
 
 	for {
 		select {
 		case <-showItem.ClickedCh:
-			wailsruntime.WindowShow(t.app.ctx)
+			t.app.window.requestShow()
 		case <-t.pauseItem.ClickedCh:
 			t.app.toggleWatchPause()
 		case <-t.undoItem.ClickedCh:
@@ -73,7 +88,7 @@ func (t *trayController) onReady() {
 		case <-scanItem.ClickedCh:
 			t.app.ScanNow()
 		case <-quitItem.ClickedCh:
-			wailsruntime.Quit(t.app.ctx)
+			t.app.window.exit()
 			return
 		}
 	}
@@ -83,7 +98,12 @@ func (t *trayController) onReady() {
 // duraklat/devam et, geri al öğelerinin metin/etkin durumunu, mevcut
 // izleme ve geçmiş durumuna göre günceller.
 func (t *trayController) refreshStatus() {
-	if t == nil || !t.started {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.started {
 		return
 	}
 	a := t.app

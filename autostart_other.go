@@ -8,6 +8,10 @@ func setStartWithWindows(enabled bool) error {
 	return nil
 }
 
+func upgradeStartWithWindows() error {
+	return nil
+}
+
 func isStartWithWindowsEnabled() bool {
 	return false
 }
