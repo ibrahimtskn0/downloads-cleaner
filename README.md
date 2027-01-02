@@ -23,7 +23,8 @@ Go + [Wails v2](https://wails.io) ile yazıldı: dosya işleri Go'da, arayüz ex
 - **Otomatik taşıma:** Klasörü izler; yeni bir dosya inmesi bitince kendi kategorisine taşır ve bildirim gösterir.
 - **Arka planda çalışma:** Pencereyi kapatınca sistem tepsisine iner. İstersen Windows açılışında başlar.
 - **Alt klasörler:** İstersen alt klasörleri de tarar, istersen alt klasör yapısını koruyarak taşır.
-- **Açık / koyu tema**, pencere boyutuna uyan arayüz.
+- **Temalar:** Windows'a uyan, açık ve koyu görünümün yanında beş hazır Sistem paleti (mavi, kırmızı, mor, yeşil, altın) var; zemin, vurgu ve parlak renkleri kendin de seçebilirsin. Ayarlar'dan değişir, başlık çubuğu da temaya uyar.
+- **Pencere boyutuna uyan arayüz.**
 - **Komut satırı modu** (aşağıda).
 
 ## Kurulum
@@ -153,6 +154,7 @@ fileops.go         tarama, taşıma, isim çakışması
 history.go         geçmiş ve geri alma
 watcher.go         klasör izleme (otomatik taşıma)
 settings.go        ayarlar
+theme.go           hazır paletler, başlık çubuğu rengi
 tray.go            sistem tepsisi
 autostart_*.go     Windows açılışında başlatma
 notify_*.go        Windows bildirimleri
@@ -164,4 +166,4 @@ frontend/          HTML, CSS, JS ve fontlar
 ## Teşekkürler
 
 - [Wails](https://wails.io), [fsnotify](https://github.com/fsnotify/fsnotify), [fyne.io/systray](https://github.com/fyne-io/systray), [go-toast](https://git.sr.ht/~jackmordaunt/go-toast)
-- [JetBrains Mono](https://www.jetbrains.com/lp/mono/) yazı tipi (OFL lisansı, `frontend/fonts` içinde)
+- [JetBrains Mono](https://www.jetbrains.com/lp/mono/) ve [Chakra Petch](https://fonts.google.com/specimen/Chakra+Petch) yazı tipleri (OFL lisansı, `frontend/fonts` içinde)

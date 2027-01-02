@@ -10,7 +10,7 @@ import (
 // Settings: kullanıcının Ayarlar ekranından değiştirebildiği, oturumlar
 // arasında kalıcı olan tercihler.
 type Settings struct {
-	Theme             string   `json:"theme"`             // "system", "light" veya "dark"
+	Theme             string   `json:"theme"`             // "system", "light", "dark" veya "sistem-..." (bkz. theme.go)
 	DefaultDir        string   `json:"defaultDir"`        // uygulama açılışında otomatik doldurulacak klasör
 	ExtraSkipExts     []string `json:"extraSkipExts"`     // kullanıcının eklediği "dokunulmayacak" uzantılar
 	StartWithWindows  bool     `json:"startWithWindows"`  // Windows açılışında otomatik başlat
@@ -27,6 +27,9 @@ type Settings struct {
 	WarnIfFolderMissing bool `json:"warnIfFolderMissing"` // kayıtlı klasör artık yoksa "Klasör bulunamadı" uyarısı göster
 	AutoScanOnStartup   bool `json:"autoScanOnStartup"`   // uygulama açılışında klasörü otomatik tara
 	MaxHistoryBatches   int  `json:"maxHistoryBatches"`   // geri alınabilir son işlem sayısı: 5/10/20
+
+	// CustomPalette: "Kendi renklerin" teması: zemin, vurgu, parlak ("#rrggbb").
+	CustomPalette []string `json:"customPalette,omitempty"`
 
 	// Kategoriler sayfasının "Ad" ve "Renk" alanları için kalıcı depolama.
 	// Anahtar, kategorinin hedef klasör adı (Categories map'indeki değer).

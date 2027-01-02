@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -451,7 +452,7 @@ func (a *App) GetSettings() Settings {
 
 // SaveSettings: Ayarlar sayfasındaki her değişiklikte anında çağrılır.
 func (a *App) SaveSettings(s Settings) (Settings, error) {
-	themeChanged := s.Theme != a.settings.Theme
+	themeChanged := s.Theme != a.settings.Theme || !slices.Equal(s.CustomPalette, a.settings.CustomPalette)
 	watchRelated := s.AutoWatch != a.settings.AutoWatch ||
 		s.WatchTopLevelOnly != a.settings.WatchTopLevelOnly ||
 		s.WatchDelaySeconds != a.settings.WatchDelaySeconds
@@ -478,7 +479,9 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 			a.startWatching()
 		}
 	}
-	_ = themeChanged
+	if themeChanged {
+		updateWindowTheme(a.ctx, a.settings)
+	}
 	return a.settings, nil
 }
 

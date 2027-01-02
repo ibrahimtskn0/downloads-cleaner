@@ -1,0 +1,219 @@
+/* Sistem teması: style.css'in üstüne binen tek katman. Klasik temalarda etkisizdir.
+   Her palet yalnızca üç renktir (zemin, vurgu, parlak) ve theme.js tarafından html'e
+   yazılır. Kalan bütün tonlar burada Windows temasındaki oranlarla karıştırılır:
+   panel %8, başlık %14, merkez %27. Başlık çubuğunu aynı oranlarla theme.go boyar. */
+
+@font-face { font-family: "Chakra Petch"; src: url("../fonts/ChakraPetch-SemiBold.ttf") format("truetype"); font-weight: 600; }
+@font-face { font-family: "Chakra Petch"; src: url("../fonts/ChakraPetch-Bold.ttf") format("truetype"); font-weight: 700; }
+
+/* Kayıtlı renk değişkenleri: palet değişince bütün türevler birlikte, yumuşak geçer. */
+@property --sys-base { syntax: "<color>"; inherits: true; initial-value: #05080F; }
+@property --sys-accent { syntax: "<color>"; inherits: true; initial-value: #3DA5FF; }
+@property --sys-bright { syntax: "<color>"; inherits: true; initial-value: #EAF6FF; }
+@property --ring-progress { syntax: "<number>"; inherits: true; initial-value: 0; }
+
+html[data-theme^="sistem-"] {
+  color-scheme: dark;
+  transition: --sys-base .35s, --sys-accent .35s, --sys-bright .35s;
+
+  --sys-panel:  color-mix(in srgb, var(--sys-base), var(--sys-accent) 8%);
+  --sys-title: color-mix(in srgb, var(--sys-base), var(--sys-accent) 14%);
+  --sys-mid: color-mix(in srgb, var(--sys-base), var(--sys-accent) 27%);
+  --sys-accent-light: color-mix(in srgb, var(--sys-accent), var(--sys-bright) 40%);
+  --sys-edge: color-mix(in srgb, var(--sys-base), var(--sys-accent) 50%);
+  --sys-glow: color-mix(in srgb, var(--sys-accent) 45%, transparent);
+
+  --bg: var(--sys-base);
+  --surface: var(--sys-panel);
+  --surface2: var(--sys-title);
+  --border: var(--sys-mid);
+  --text: var(--sys-bright);
+  --muted: color-mix(in srgb, var(--sys-base), var(--sys-bright) 66%);
+  --primary: var(--sys-accent);
+  --primary-tint: color-mix(in srgb, var(--sys-base), var(--sys-accent) 20%);
+  --on-primary: var(--sys-base);
+  --success: #3DDC97;  --success-tint: color-mix(in srgb, var(--sys-base), var(--success) 18%);
+  --warning: #FFB547;  --warning-tint: color-mix(in srgb, var(--sys-base), var(--warning) 18%);
+  --danger:  #FF6B78;  --danger-tint:  color-mix(in srgb, var(--sys-base), var(--danger) 18%);
+  --shadow: rgba(0, 0, 0, .6);
+  --overlay: color-mix(in srgb, var(--sys-base) 78%, transparent);
+
+  --preset-0: #B084FA; --preset-1: #FF6F7D; --preset-2: #F57BBB; --preset-3: #62A8FF;
+  --preset-4: #FFA057; --preset-5: #3DDC97; --preset-6: #A3AEC2;
+
+  --radius: 4px;
+  --radius-sm: 4px;
+  --sys-heading-font: "Chakra Petch", "Segoe UI", sans-serif;
+  --sys-hexagon: polygon(50% 4%, 89.8% 27%, 89.8% 73%, 50% 96%, 10.2% 73%, 10.2% 27%);
+}
+
+/* Vurgu rengi bir uyarı rengiyle aynı olunca anlam karışmasın diye uyarı rengi kayar. */
+html[data-theme="sistem-kirmizi"] { --danger: #FF9A4D; --warning: #FFD34D; }
+html[data-theme="sistem-altin"]   { --warning: #FF8F5A; }
+
+html[data-theme^="sistem-"] {
+  /* ---- Zemin: duvar kâğıdındaki ışık ve petek ---- */
+  & body {
+    background: radial-gradient(90% 80% at 58% 42%, var(--sys-title), var(--sys-base) 78%) var(--sys-base);
+    isolation: isolate;
+  }
+  & body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: var(--sys-accent); opacity: .2;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='55.43' height='96'%3E%3Cpath d='M27.71 0 55.43 16V48L27.71 64 0 48V16ZM27.71 64V96' fill='none' stroke='%23000'/%3E%3C/svg%3E"),
+      radial-gradient(75% 75% at 58% 45%, rgba(0,0,0,.12), #000);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+  }
+  & #app { position: relative; }
+
+  /* ---- Yazı ---- */
+  & h1, & h2, & .nav-row, & .sidebar-brand-text b, & .category-card .count, & .stat-card .num,
+  & .btn-primary, & .btn-secondary, & .btn-ghost, & .btn-danger-text, & .bottom-bar .title {
+    font-family: var(--sys-heading-font);
+    letter-spacing: .02em;
+  }
+  & h2 { color: var(--sys-accent-light); font-weight: 700; }
+  & ::selection { background: var(--sys-accent); color: var(--sys-base); }
+  & :focus-visible { outline: 2px solid var(--sys-bright); outline-offset: 2px; }
+
+  /* ---- Yan panel: Sistem penceresi ---- */
+  & .sidebar {
+    height: auto; margin: 16px 0 16px 16px; padding: 14px 12px;
+    border: 1px solid var(--sys-accent); border-radius: var(--radius);
+    box-shadow: 0 0 16px var(--sys-glow), inset 0 0 22px color-mix(in srgb, var(--sys-accent) 12%, transparent);
+  }
+  & .main { padding: 22px 24px 20px; }
+  & .sidebar-brand { padding: 2px 2px 16px; gap: 10px; }
+  & .sidebar-brand .icon-square { width: 42px; height: 42px; flex-basis: 42px; color: var(--sys-bright); }
+  & .nav-row { border: 1px solid transparent; font-weight: 600; color: var(--muted); }
+  & .nav-row svg { color: inherit; }
+  & .nav-row:hover { background: var(--sys-title); color: var(--sys-bright); }
+  & .nav-row.active { background: var(--primary-tint); border-color: var(--sys-accent); color: var(--sys-bright); }
+  & .nav-row.active svg { color: var(--sys-accent-light); }
+
+  /* ---- Altıgen simgeler. 32 pikselin altında ışıma yok, çizgi kalın (Windows temasındaki kural) ---- */
+  & .icon-square {
+    position: relative; isolation: isolate; border-radius: 0; background: none !important;
+  }
+  & .icon-square::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; clip-path: var(--sys-hexagon);
+    background: radial-gradient(circle, color-mix(in srgb, var(--sys-base), var(--sys-accent) 34%), var(--sys-base) 72%);
+  }
+  & .icon-square::after {
+    content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sys-frame, var(--sys-accent));
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 89.8 27V73L50 96 10.2 73V27Z' fill='none' stroke='%23000' stroke-width='6' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100%;
+  }
+  & .icon-square svg { width: 46%; height: 46%; }
+  & .sidebar-brand .icon-square, & .category-card .icon-square, & .dialog .icon-square {
+    filter: drop-shadow(0 0 5px var(--sys-glow));
+  }
+  & .category-card .icon-square { width: 46px; height: 46px; margin: -4px 0 0 -5px; }
+  & .category-list-item .icon-square { width: 34px; height: 34px; }
+  & .cat-group-header .icon-square { width: 30px !important; height: 30px !important; flex-basis: 30px !important; }
+  & .history-row .icon-square { width: 42px; height: 42px; }
+  & .dialog .icon-square { width: 56px; height: 56px; --sys-frame: currentColor; }
+
+  /* İzlenen klasör: altıgensiz, temanın iki tonlu klasör silueti */
+  & .folder-icon { width: 46px; height: 46px; filter: drop-shadow(0 0 6px var(--sys-glow)); }
+  & .folder-icon::before { clip-path: polygon(6% 20%, 38% 20%, 47% 29%, 94% 29%, 94% 81%, 6% 81%); background: color-mix(in srgb, var(--sys-base), var(--sys-accent) 45%); }
+  & .folder-icon::after { -webkit-mask: none; mask: none; clip-path: polygon(6% 39%, 94% 39%, 94% 84%, 6% 84%); background: linear-gradient(var(--sys-bright) 43.5%, var(--sys-accent) 43.5%); }
+  & .folder-icon svg { display: none; }
+
+  /* ---- Düğmeler ---- */
+  & .btn-primary { font-weight: 700; }
+  & .btn-primary:hover:not(:disabled) { background: var(--sys-bright); filter: none; }
+  & .btn-primary:disabled { background: var(--sys-mid); color: var(--muted); opacity: 1; }
+  & .btn-secondary { background: transparent; border-color: var(--sys-edge); color: var(--sys-accent-light); font-weight: 600; }
+  & .btn-secondary:hover:not(:disabled) { background: var(--primary-tint); border-color: var(--sys-accent); color: var(--sys-bright); }
+  & .btn-ghost { color: var(--sys-accent-light); font-weight: 600; }
+  & .btn-ghost:hover { background: var(--primary-tint); color: var(--sys-bright); }
+  & .btn-danger-text { font-weight: 600; }
+  & .rule-row .icon-btn { background: transparent; }
+  & .found-header .link { color: var(--sys-accent-light); }
+
+  /* ---- Girdiler ---- */
+  & .field input[type="text"], & .ext-add-row input, & .search-box, & select, & .path-box, & #newExtraSkipInput {
+    background: var(--sys-base) !important; border-color: var(--sys-edge) !important; border-radius: var(--radius) !important;
+  }
+  & .field input:disabled { color: var(--muted); border-color: var(--sys-mid) !important; }
+  & select {
+    appearance: none; padding-right: 28px;
+    background: linear-gradient(to bottom left, var(--muted) 50%, transparent 50%) right 14px center / 5px 5px no-repeat,
+      linear-gradient(to bottom right, var(--muted) 50%, transparent 50%) right 9px center / 5px 5px no-repeat, var(--sys-base) !important;
+  }
+  & select option { background: var(--sys-panel); }
+  & input[type="checkbox"] {
+    appearance: none; display: grid; place-content: center; cursor: pointer;
+    border: 1.5px solid var(--muted); border-radius: 3px; background: var(--sys-base);
+  }
+  & input[type="checkbox"]::before {
+    content: ""; width: 12px; height: 12px; background: var(--sys-base); transform: scale(0);
+    clip-path: polygon(14% 48%, 0 63%, 39% 98%, 100% 20%, 85% 7%, 38% 68%);
+  }
+  & input[type="checkbox"]:checked, & input[type="checkbox"]:indeterminate { background: var(--sys-accent); border-color: var(--sys-accent); }
+  & input[type="checkbox"]:checked::before { transform: none; }
+  & input[type="checkbox"]:indeterminate::before { transform: none; clip-path: inset(41% 6%); }
+
+  /* Anahtarın topuzu, ünlemin altındaki elmas */
+  & .toggle { background: var(--sys-base); box-shadow: inset 0 0 0 1.5px var(--muted); border-radius: var(--radius); }
+  & .toggle .knob { top: 5px; left: 6px; width: 12px; height: 12px; border-radius: 1px; background: var(--muted); transform: rotate(45deg); }
+  & .toggle.on { background: var(--sys-accent); box-shadow: none; }
+  & .toggle.on .knob { left: 22px; background: var(--sys-base); }
+
+  /* ---- Etiketler ---- */
+  & .chip { border-radius: var(--radius); }
+  & .chip-ext { background: var(--primary-tint); }
+  & .add-chip-btn, & .badge-new, & .history-undone-badge, & .dup-keep-badge { border-radius: 3px; }
+  & .badge-new { color: var(--sys-accent-light); letter-spacing: 0; font-family: "Segoe UI", sans-serif; }
+  & .pill-radio { border-radius: var(--radius); color: var(--muted); }
+  & .pill-radio.selected { color: var(--sys-bright); }
+  & .color-swatch { border-radius: 0; border: 0; width: 34px; height: 34px; clip-path: var(--sys-hexagon); }
+  & .color-swatch.selected { box-shadow: none; background: radial-gradient(circle, var(--sys-base) 0 5px, var(--swatch-ring) 5.5px) !important; }
+
+  /* ---- Listeler ---- */
+  & .category-list-item { border: 1px solid transparent; }
+  & .category-list-item.active { border-color: var(--sys-accent); }
+  & .cat-item-row.excluded { opacity: .7; }
+  & .renamed-row .new-name { color: var(--sys-accent-light); }
+
+  /* ---- Diyalog ve bildirim ---- */
+  & .dialog {
+    border-radius: var(--radius); border-color: var(--sys-accent);
+    box-shadow: 0 0 28px var(--sys-glow), inset 0 0 26px color-mix(in srgb, var(--sys-accent) 12%, transparent);
+  }
+  & .dialog h2 { color: var(--sys-bright); }
+  & #toast { background: var(--sys-panel); color: var(--sys-bright); border: 1px solid var(--sys-accent); box-shadow: 0 0 14px var(--sys-glow); }
+  & ::-webkit-scrollbar-thumb { background: var(--sys-mid); border-radius: 2px; }
+
+  /* ---- Sonuç: duvar kâğıdındaki halka, gerçek ilerlemeyi gösterir ---- */
+  & .result-hero { gap: 22px; }
+  & .result-hero .icon-square { width: 116px; height: 116px; filter: none; }
+  & .result-hero .icon-square::before, & .result-hero .icon-square::after { content: none; }
+  & .result-hero .icon-square > svg:not(.result-ring) { display: none; }
+  & .result-hero .icon-square .result-ring { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 5px var(--sys-glow)); }
+  & .progress-track { display: none; }
+}
+
+/* Halka çizimi. Klasik temalarda görünmez. */
+.result-ring { display: none; }
+.result-ring * { fill: none; stroke: var(--sys-accent); }
+.result-ring .track { opacity: .25; stroke-width: 3; }
+.result-ring .arcs { opacity: .5; stroke-width: 1; }
+.result-ring .fill { stroke-width: 5; stroke-dasharray: var(--ring-progress) 100; transform: rotate(-90deg); transform-origin: 60px 60px; }
+.result-ring .tip { transform: rotate(calc(var(--ring-progress) * 3.6deg)); transform-origin: 60px 60px; }
+.result-ring .tip circle { fill: var(--sys-bright); stroke: none; }
+.result-ring .hexagon { fill: color-mix(in srgb, var(--sys-base), var(--sys-accent) 20%); stroke-width: 4; stroke-linejoin: round; }
+.result-ring .tick { stroke: var(--sys-bright); stroke-width: 6; stroke-linejoin: miter; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.result-ring text { fill: var(--sys-bright); stroke: none; font: 700 19px "Chakra Petch", "Segoe UI", sans-serif; text-anchor: middle; }
+.done .result-ring .tick { stroke-dashoffset: 0; transition: stroke-dashoffset .3s .15s; }
+.done .result-ring text { display: none; }
+#page-edit-result { transition: --ring-progress .2s linear; }
+
+@media (max-width: 860px) {
+  html[data-theme^="sistem-"] .sidebar { padding: 14px 8px; }
+  html[data-theme^="sistem-"] .sidebar-brand { justify-content: center; padding-inline: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme^="sistem-"], #page-edit-result, .done .result-ring .tick { transition: none; }
+}

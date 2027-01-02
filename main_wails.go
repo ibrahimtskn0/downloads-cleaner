@@ -28,7 +28,7 @@ func startWails() {
 		return
 	}
 
-	err = wails.Run(&options.App{
+	err = wails.Run(applySavedTheme(&options.App{
 		Title:             "Downloads Cleaner",
 		Width:             1040,
 		Height:            680,
@@ -39,13 +39,12 @@ func startWails() {
 		AssetServer: &assetserver.Options{
 			Assets: webAssets,
 		},
-		BackgroundColour: options.NewRGB(244, 245, 249),
-		OnStartup:        app.OnStartup,
-		OnShutdown:       app.OnShutdown,
+		OnStartup:  app.OnStartup,
+		OnShutdown: app.OnShutdown,
 		Bind: []interface{}{
 			app,
 		},
-	})
+	}))
 	if err != nil {
 		println("Hata:", err.Error())
 	}

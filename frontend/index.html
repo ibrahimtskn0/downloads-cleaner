@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" class="loading">
 <head>
 <meta charset="UTF-8" />
 <title>Downloads Cleaner</title>
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/sistem.css" />
 </head>
 <body>
 <div id="app">
@@ -216,10 +217,7 @@
             </div>
             <span class="info-banner"><span id="infoIcon"></span>Otomatik taşınanlar da Geçmiş'e yazılır ve geri alınabilir. Yarım inenler hiç taşınmaz.</span>
           </section>
-          <section class="card settings-card row-card">
-            <h2>Tema</h2>
-            <div class="theme-pills" id="themePills"></div>
-          </section>
+          <section class="card settings-card" id="themeCard" role="group" aria-label="Tema"></section>
         </div>
         <div class="settings-col">
           <section class="card settings-card">
@@ -276,6 +274,7 @@
 <div id="toast"></div>
 
 <script src="js/icons.js"></script>
+<script src="js/theme.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -116,6 +116,7 @@ const state = {
   settings: null,
   folderPath: "",
   logPath: "",
+  palettes: [], // Sistem temasının hazır paletleri (theme.go)
   scan: null, // ScanState
   previewSearch: "",
   expanded: {}, // kategori -> açık/kapalı
@@ -130,19 +131,6 @@ const state = {
   dupScan: null, // FindDuplicates sonucu
   dupSelected: {}, // relPath -> taşınacak mı
 };
-
-// ---------------------------------------------------------------------
-// Tema
-// ---------------------------------------------------------------------
-
-function applyTheme() {
-  const theme = (state.settings && state.settings.theme) || "system";
-  if (theme === "light" || theme === "dark") {
-    document.documentElement.setAttribute("data-theme", theme);
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
-}
 
 // ---------------------------------------------------------------------
 // Sayfa geçişleri
@@ -371,8 +359,18 @@ function renderPreviewSelectedTitle() {
 // Düzenle: Sonuç
 // ---------------------------------------------------------------------
 
+// setResultProgress: başlık ve Sistem temasındaki ilerleme halkası.
+function setResultProgress(pct, done) {
+  const page = qs("#page-edit-result");
+  page.style.setProperty("--ring-progress", pct);
+  page.classList.toggle("done", done);
+  qs(".result-ring text", page).textContent = "%" + pct;
+  qs("#resultTitle").textContent = done ? "Taşıma tamamlandı" : "Dosyalar taşınıyor";
+}
+
 function renderResultProgress(done, total, relPath) {
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  setResultProgress(pct, false);
   qs("#resultProgressFill").style.width = pct + "%";
   qs("#resultCountLine").textContent = `${done} / ${total} taşınıyor…`;
   qs("#resultSizeLine").textContent = "";
@@ -380,6 +378,7 @@ function renderResultProgress(done, total, relPath) {
 }
 
 function renderResultDone(result) {
+  setResultProgress(100, true);
   qs("#resultSubtitle").textContent = `${result.Root || ""}`;
   qs("#resultCountLine").textContent = `${result.Moved} dosya taşındı`;
   qs("#resultSizeLine").textContent = formatSize(result.MovedSize);
@@ -957,25 +956,6 @@ function renderSettingsCheckboxes() {
   qs("#optWarnIfFolderMissing").checked = !!s.warnIfFolderMissing;
 }
 
-function renderThemePills() {
-  const pills = [
-    { value: "system", label: "Sistem" },
-    { value: "light", label: "Açık" },
-    { value: "dark", label: "Koyu" },
-  ];
-  const current = state.settings.theme || "system";
-  qs("#themePills").innerHTML = pills.map((p) => `
-    <button class="pill-radio ${p.value === current ? "selected" : ""}" data-theme="${p.value}">${esc(p.label)}</button>
-  `).join("");
-  qsa(".pill-radio", qs("#themePills")).forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await saveSetting((s) => { s.theme = btn.dataset.theme; });
-      applyTheme();
-      renderThemePills();
-    });
-  });
-}
-
 function renderExtraSkipChips() {
   const host = qs("#extraSkipChips");
   const exts = state.settings.extraSkipExts || [];
@@ -1011,7 +991,7 @@ function renderSettingsPage() {
   qs("#selWatchDelay").value = String(s.watchDelaySeconds);
   qs("#selHistoryLimit").value = String(s.maxHistoryBatches);
   renderSettingsCheckboxes();
-  renderThemePills();
+  renderThemeCard();
   qs("#settingsFolderPath").textContent = state.folderPath || "Henüz bir klasör seçilmedi.";
   qs("#settingsLogPath").textContent = state.logPath || "";
   renderExtraSkipChips();
@@ -1111,7 +1091,7 @@ function renderStaticIcons() {
   qs("#searchIcon").innerHTML = iconHTML("search");
   qs("#btnMove").innerHTML = iconHTML("folderTick") + "<span>Taşı</span>";
 
-  qs("#resultIconBox").innerHTML = iconHTML("check");
+  qs("#resultIconBox").innerHTML = iconHTML("check") + RESULT_RING;
   qs("#logChev").innerHTML = iconHTML("chevron");
   qs("#btnUndoResult").innerHTML = iconHTML("undo") + "<span>Geri al</span>";
   qs("#btnOpenResultFolder").innerHTML = iconHTML("externalLink") + "<span>Klasörü aç</span>";
@@ -1241,6 +1221,7 @@ async function init() {
   state.settings = s.settings;
   state.folderPath = s.folderPath;
   state.logPath = s.logPath;
+  state.palettes = await App.GetThemePalettes();
 
   applyTheme();
   renderScanOptions();
@@ -1257,6 +1238,7 @@ async function init() {
 window.addEventListener("DOMContentLoaded", () => {
   init().catch((err) => {
     console.error(err);
+    showPageOnce(); // hata iletisi görünsün
     showToast("Başlatma hatası: " + (err && err.message ? err.message : String(err)));
   });
 });

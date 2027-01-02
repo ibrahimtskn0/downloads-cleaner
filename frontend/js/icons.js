@@ -47,6 +47,15 @@ function iconHTML(name) {
   return ICONS[name] || "";
 }
 
+// Sonuç sayfasındaki ilerleme halkası. Yalnızca Sistem temasında görünür;
+// doluluğu --ring-progress (0-100) belirler.
+const RESULT_RING = `<svg class="result-ring" viewBox="0 0 120 120" aria-hidden="true">
+  <path class="arcs" d="M9 42A54 54 0 0 1 98 21M111 78A54 54 0 0 1 22 99"/>
+  <circle class="track" cx="60" cy="60" r="47"/><circle class="fill" cx="60" cy="60" r="47" pathLength="100"/>
+  <path class="hexagon" d="M60 29 86.8 44.5v31L60 91 33.2 75.5v-31Z"/>
+  <path class="tick" d="m48 60 9 9 16-18" pathLength="1"/><text x="60" y="66.5">%0</text>
+  <g class="tip"><circle cx="60" cy="13" r="5"/></g></svg>`;
+
 // kategori anahtarı -> ikon adı (gönderilen tasarımdaki gorsel/video/
 // muzik/belge/arsiv/uygulama/diger kısaltmalarının karşılığı).
 const CATEGORY_ICON = {
