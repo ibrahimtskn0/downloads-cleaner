@@ -15,7 +15,7 @@ import (
 )
 
 // Bu dosya, Wails arayüzünün Go tarafını oluşturur: App struct'ı hem
-// uygulamanın yaşam döngüsünü (OnStartup/OnBeforeClose/OnShutdown) hem de
+// uygulamanın yaşam döngüsünü (start/shutdown, OnStartup/OnBeforeClose) hem de
 // JS tarafının window.go.main.App.<Metot>(...) ile çağırabileceği tüm
 // dışa açık metotları barındırır. fileops.go/categories.go/settings.go/
 // history.go/watcher.go (saf Go mantığı) hiç değişmeden aynen kullanılıyor;
@@ -45,7 +45,7 @@ type moveResult struct {
 }
 
 type App struct {
-	ctx context.Context
+	window *windowManager
 
 	settings   Settings
 	cats       Categories
@@ -83,9 +83,9 @@ func NewApp() *App {
 // Yaşam döngüsü
 // ---------------------------------------------------------------------
 
-func (a *App) OnStartup(ctx context.Context) {
-	a.ctx = ctx
-
+// start: ayarları yükler, tepsiyi ve izlemeyi başlatır. Uygulama ömründe bir
+// kez çalışır; pencere kapanıp açılsa da bunlar çalışmaya devam eder.
+func (a *App) start() {
 	settings, err := loadSettings()
 	if err != nil {
 		settings = defaultSettings()
@@ -105,21 +105,19 @@ func (a *App) OnStartup(ctx context.Context) {
 		a.appendLog("[UYARI] Kategori dosyası okunamadı, varsayılanlar kullanılıyor: " + catErr.Error())
 	}
 
-	a.tray = newTrayController(a)
-	a.tray.start()
-
-	folderMissing := false
 	if a.settings.DefaultDir != "" {
 		if resolved, rerr := resolveDownloadsDir(a.settings.DefaultDir); rerr == nil {
 			a.folderPath = resolved
-		} else {
-			folderMissing = true
 		}
 	}
 
-	if folderMissing && a.settings.WarnIfFolderMissing {
-		runtime.EventsEmit(a.ctx, "folder-missing", a.settings.DefaultDir)
+	if err := upgradeStartWithWindows(); err != nil {
+		a.appendLog("[UYARI] Otomatik başlatma kaydı güncellenemedi: " + err.Error())
 	}
+
+	a.tray = newTrayController(a)
+	a.tray.start()
+
 	// NOT: açılıştaki otomatik tarama burada değil, frontend'in kendi init()
 	// akışında yapılıyor (bkz. app.js) — aynı anda hem burada hem orada
 	// a.Scan() çağrılırsa a.plan üzerinde veri yarışı oluşurdu.
@@ -129,10 +127,8 @@ func (a *App) OnStartup(ctx context.Context) {
 	}
 }
 
-// OnBeforeClose: pencere kapatma (X) düğmesi varsayılan olarak
-// options.App{HideWindowOnClose:true} ile zaten "gizle"ye çevriliyor;
-// tepsiden "Çıkış" ise doğrudan runtime.Quit çağırıp bunu atlıyor.
-func (a *App) OnShutdown(ctx context.Context) {
+// shutdown: tepsiden "Çıkış" seçilince, süreç kapanmadan önce çalışır.
+func (a *App) shutdown() {
 	if a.watcher != nil {
 		a.watcher.Stop()
 	}
@@ -141,6 +137,23 @@ func (a *App) OnShutdown(ctx context.Context) {
 	}
 	if a.logCloser != nil {
 		a.logCloser.Close()
+	}
+}
+
+// OnStartup/OnBeforeClose: pencere her açılıp kapandığında Wails çağırır.
+func (a *App) OnStartup(ctx context.Context) {
+	a.window.opened(ctx)
+}
+
+func (a *App) OnBeforeClose(ctx context.Context) bool {
+	a.window.closing()
+	return false
+}
+
+// emit: pencere açıksa arayüze olay gönderir, kapalıysa hiçbir şey yapmaz.
+func (a *App) emit(name string, data ...interface{}) {
+	if ctx := a.window.current(); ctx != nil {
+		runtime.EventsEmit(ctx, name, data...)
 	}
 }
 
@@ -154,9 +167,7 @@ func (a *App) appendLog(line string) {
 	if a.logger != nil {
 		a.logger.Println(line)
 	}
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "log", full)
-	}
+	a.emit("log", full)
 }
 
 func guiLogFilePath() string {
@@ -167,9 +178,28 @@ func guiLogFilePath() string {
 	return filepath.Join(dir, "downloads-cleaner.log")
 }
 
+// executablePath: testlerde değiştirilebilsin diye paket değişkeni.
+var executablePath = os.Executable
+
+// defaultCategoriesPath: kullanıcının kategori dosyasını sırayla exe'nin
+// yanında, çalışma klasöründe ve ayar klasöründe arar; hiçbiri yoksa boş
+// döner. Windows açılışında çalışma klasörü exe'nin klasörü olmadığından
+// sadece oraya bakmak yetmez.
 func defaultCategoriesPath() string {
-	if _, err := os.Stat("categories.json"); err == nil {
-		return "categories.json"
+	var candidates []string
+	if exe, err := executablePath(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "categories.json"))
+	}
+	if abs, err := filepath.Abs("categories.json"); err == nil {
+		candidates = append(candidates, abs)
+	}
+	if dir, err := appConfigDir(); err == nil {
+		candidates = append(candidates, filepath.Join(dir, "categories.json"))
+	}
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
 	}
 	return ""
 }
@@ -183,14 +213,21 @@ type AppState struct {
 	Settings   Settings `json:"settings"`
 	FolderPath string   `json:"folderPath"`
 	LogPath    string   `json:"logPath"`
+	// FolderMissing: kayıtlı klasör artık yoksa yolu ("Klasör bulunamadı"
+	// diyaloğu için), aksi halde boş.
+	FolderMissing string `json:"folderMissing"`
 }
 
 func (a *App) GetState() AppState {
-	return AppState{
+	state := AppState{
 		Settings:   a.settings,
 		FolderPath: a.folderPath,
 		LogPath:    guiLogFilePath(),
 	}
+	if a.folderPath == "" && a.settings.WarnIfFolderMissing {
+		state.FolderMissing = a.settings.DefaultDir
+	}
+	return state
 }
 
 // GetCategories: Kategoriler sayfasının sol listesi.
@@ -237,7 +274,11 @@ func (a *App) buildScanState() ScanState {
 // PickFolder: klasör seçme iletişim kutusunu açar; kullanıcı vazgeçerse
 // boş dize döner.
 func (a *App) PickFolder() (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Klasör seç"})
+	ctx := a.window.current()
+	if ctx == nil {
+		return "", nil
+	}
+	return runtime.OpenDirectoryDialog(ctx, runtime.OpenDialogOptions{Title: "Klasör seç"})
 }
 
 // UseDownloads: "İndirilenler'i kullan" düğmesi — gerçek kullanıcı
@@ -339,15 +380,17 @@ func (a *App) Move() (*moveResult, error) {
 	root := a.root
 	skippedCount := a.scanSkippedCount
 	skippedSize := a.scanSkippedSize
+	// Taşıma sürerken pencere kapatılıp açılırsa yeni taramanın planı
+	// silinmesin diye plan baştan boşaltılıyor.
+	a.plan = nil
 
 	result := a.moveAndRecord(root, toMove, historySourceManual, func(done, total int, relPath string) {
-		runtime.EventsEmit(a.ctx, "move-progress", MoveProgress{Done: done, Total: total, RelPath: relPath})
+		a.emit("move-progress", MoveProgress{Done: done, Total: total, RelPath: relPath})
 	})
 	result.Skipped = skippedCount
 	result.SkippedSize = skippedSize
 
 	a.lastResult = &result
-	a.plan = nil
 
 	a.tray.refreshStatus()
 	if a.settings.NotifyOnMove {
@@ -870,16 +913,23 @@ func normalizeExt(s string) string {
 }
 
 func (a *App) saveCategoriesFile() error {
-	path := a.configPath
-	if path == "" {
-		path = "categories.json"
+	if a.configPath == "" {
+		dir, err := appConfigDir()
+		if err != nil {
+			return err
+		}
+		a.configPath = filepath.Join(dir, "categories.json")
 	}
-	return saveCategoriesFile(path, a.cats)
+	return saveCategoriesFile(a.configPath, a.cats)
 }
 
 // ImportCategories/ExportCategories: dosya iletişim kutuları.
 func (a *App) ImportCategories() ([]CategoryListItem, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+	ctx := a.window.current()
+	if ctx == nil {
+		return a.categoryList(), nil
+	}
+	path, err := runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{
 		Title:   "Kategorileri içe aktar",
 		Filters: []runtime.FileFilter{{DisplayName: "JSON", Pattern: "*.json"}},
 	})
@@ -898,7 +948,11 @@ func (a *App) ImportCategories() ([]CategoryListItem, error) {
 }
 
 func (a *App) ExportCategories() error {
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+	ctx := a.window.current()
+	if ctx == nil {
+		return nil
+	}
+	path, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
 		Title:           "Kategorileri dışa aktar",
 		DefaultFilename: "categories.json",
 	})
@@ -946,7 +1000,7 @@ func (a *App) startWatching() {
 				a.sendMoveNotification(total, byCategory)
 			}
 			a.tray.refreshStatus()
-			runtime.EventsEmit(a.ctx, "auto-move", total)
+			a.emit("auto-move", total)
 		},
 	})
 	if werr != nil {
@@ -990,7 +1044,7 @@ func (a *App) ScanNow() {
 	result := a.moveAndRecord(resolved, plan, historySourceManual, nil)
 	a.appendLog(fmt.Sprintf("[İZLEME] Şimdi tara tamamlandı: %d taşındı, %d hata.", result.Moved, result.Errors))
 	a.tray.refreshStatus()
-	runtime.EventsEmit(a.ctx, "rescan-needed", nil)
+	a.emit("rescan-needed", nil)
 }
 
 func (a *App) sendMoveNotification(total int, byCategory map[string]int) {
@@ -1003,7 +1057,7 @@ func (a *App) sendMoveNotification(total int, byCategory map[string]int) {
 		body = categorySummaryText(byCategory)
 	}
 	showSystemNotification(title, body)
-	runtime.EventsEmit(a.ctx, "notify", map[string]string{"title": title, "body": body})
+	a.emit("notify", map[string]string{"title": title, "body": body})
 }
 
 // categorySummaryText: {"Images":2,"Documents":1} -> "Görseller 2, Belgeler 1".

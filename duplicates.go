@@ -57,7 +57,7 @@ func hashFile(path string) (string, error) {
 //
 // Her grupta hangi dosyanın "asıl" kalacağına keepScore karar verir.
 func findDuplicates(root string, includeSubdirs bool, manageDirs map[string]bool, skip skipOptions) ([]DuplicateGroup, error) {
-	rels, err := collectFiles(root, includeSubdirs, manageDirs, skip)
+	scanned, err := scanFiles(root, includeSubdirs, manageDirs, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -67,12 +67,11 @@ func findDuplicates(root string, includeSubdirs bool, manageDirs map[string]bool
 		mod time.Time
 	}
 	bySize := map[int64][]fileInfo{}
-	for _, rel := range rels {
-		st, statErr := os.Stat(filepath.Join(root, rel))
-		if statErr != nil || st.Size() == 0 {
+	for _, f := range scanned {
+		if f.Skip || f.Size == 0 {
 			continue
 		}
-		bySize[st.Size()] = append(bySize[st.Size()], fileInfo{rel: rel, mod: st.ModTime()})
+		bySize[f.Size] = append(bySize[f.Size], fileInfo{rel: f.RelPath, mod: f.Info.ModTime()})
 	}
 
 	var groups []DuplicateGroup

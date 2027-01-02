@@ -1073,7 +1073,6 @@ function wireRuntimeEvents() {
       renderResultProgress(p.done, p.total, p.relPath);
     }
   });
-  window.runtime.EventsOn("folder-missing", (path) => showFolderMissing(path));
   window.runtime.EventsOn("auto-move", async () => {
     if (state.currentPage === "edit" && state.editSubview === "scan") await doScan();
     else state.scanStale = true;
@@ -1248,6 +1247,7 @@ async function init() {
   renderCategoryGrid();
   renderReadyBar();
   showPage("edit");
+  if (s.folderMissing) showFolderMissing(s.folderMissing);
 
   if (state.folderPath && state.settings.autoScanOnStartup) {
     await doScan();

@@ -35,22 +35,19 @@ type skipOptions struct {
 
 // shouldSkip: bir dosyanın taşınmaması gerekip gerekmediğine karar verir.
 func shouldSkip(path, name string, opts skipOptions) bool {
+	// Gizli/sistem dosyaları: Windows'ta FILE_ATTRIBUTE_HIDDEN/SYSTEM.
+	return isFolderMetadata(name) || skipByExt(name, opts) || (opts.SkipHidden && isHiddenOrSystem(path))
+}
+
+func skipByExt(name string, opts skipOptions) bool {
 	ext := extLower(name)
-	if opts.SkipHalfDownloads && skipExts[ext] {
-		return true
-	}
-	if opts.ExtraSkip != nil && opts.ExtraSkip[ext] {
-		return true
-	}
+	return (opts.SkipHalfDownloads && skipExts[ext]) || opts.ExtraSkip[ext]
+}
+
+// isFolderMetadata: Windows'un kendi klasör dosyaları; hiçbir sayıma girmez.
+func isFolderMetadata(name string) bool {
 	lower := strings.ToLower(name)
-	if lower == "desktop.ini" || lower == "thumbs.db" {
-		return true
-	}
-	// Gizli/sistem dosyaları (Windows'ta FILE_ATTRIBUTE_HIDDEN/SYSTEM).
-	if opts.SkipHidden && isHiddenOrSystem(path) {
-		return true
-	}
-	return false
+	return lower == "desktop.ini" || lower == "thumbs.db"
 }
 
 // resolveDownloadsDir: kullanıcının girdiği yolu normalize eder.
@@ -103,53 +100,75 @@ type PlanItem struct {
 // rules: Kurallar sayfasındaki ad/boyut/yaş kuralları (bkz. rules.go);
 // eşleşen ilk kural uzantı kategorisinden önce gelir. nil verilebilir.
 func buildPlan(root string, includeSubdirs, preserveStructure bool, cats Categories, rules []Rule, manageDirs map[string]bool, skip skipOptions) ([]PlanItem, error) {
-	rels, err := collectFiles(root, includeSubdirs, manageDirs, skip)
+	files, err := scanFiles(root, includeSubdirs, manageDirs, skip)
 	if err != nil {
 		return nil, err
 	}
+	return planFiles(root, files, preserveStructure, cats, rules), nil
+}
 
+// planFiles: taranan dosyalardan, atlanacaklar dışındakilerin planını çıkarır.
+func planFiles(root string, files []scannedFile, preserveStructure bool, cats Categories, rules []Rule) []PlanItem {
 	now := time.Now()
-	plan := make([]PlanItem, 0, len(rels))
-	for _, rel := range rels {
-		base := filepath.Base(rel)
-		fullPath := filepath.Join(root, rel)
-
-		// Boyut ve tarih bilgisini bir kere alıp hem kurallar hem de
-		// önizlemedeki boyut için kullanıyoruz.
-		var info os.FileInfo
-		if st, statErr := os.Stat(fullPath); statErr == nil {
-			info = st
+	plan := make([]PlanItem, 0, len(files))
+	for _, f := range files {
+		if f.Skip {
+			continue
 		}
-		category := resolveCategory(fullPath, base, info, cats, rules, now)
+		base := filepath.Base(f.RelPath)
+		category := resolveCategory(filepath.Join(root, f.RelPath), base, f.Info, cats, rules, now)
 
 		var destRel string
 		if preserveStructure {
-			destRel = filepath.Join(category, rel)
+			destRel = filepath.Join(category, f.RelPath)
 		} else {
 			destRel = filepath.Join(category, base)
 		}
 
-		var size int64
-		if info != nil {
-			size = info.Size()
-		}
-
 		plan = append(plan, PlanItem{
-			RelPath:  rel,
+			RelPath:  f.RelPath,
 			Category: category,
 			DestPath: filepath.Join(root, destRel),
 			Include:  true,
-			Size:     size,
+			Size:     f.Size,
 		})
 	}
-	return plan, nil
+	return plan
 }
 
-// collectFiles: kaynak klasördeki (ve isteğe bağlı alt klasörlerdeki)
-// taşınabilir dosyaların köke göre göreli yollarını döndürür. Zaten
-// kategori klasörü olan alt klasörlerin içine inmez (manageDirs).
-func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, skip skipOptions) ([]string, error) {
-	var files []string
+// scannedFile: taramada bulunan tek bir dosya.
+type scannedFile struct {
+	RelPath string // kaynak klasöre göre göreli yol
+	Size    int64
+	Info    os.FileInfo // boyut/yaş kuralları için; okunamadıysa nil
+	Skip    bool        // gizli/yarım indirme/dokunulmayacak uzantı: taşınmaz
+}
+
+// scanFiles: kaynak klasördeki (ve isteğe bağlı alt klasörlerdeki) dosyaları
+// tek geçişte listeler. Zaten kategori klasörü olan alt klasörlerin içine
+// inmez (manageDirs). Boyut ve gizlilik bilgisi klasör listesiyle birlikte
+// geldiğinden dosya başına ayrıca diske sorulmaz.
+func scanFiles(root string, includeSubdirs bool, manageDirs map[string]bool, skip skipOptions) ([]scannedFile, error) {
+	var files []scannedFile
+
+	add := func(rel string, d fs.DirEntry) {
+		if isFolderMetadata(d.Name()) {
+			return
+		}
+		f := scannedFile{RelPath: rel, Skip: skipByExt(d.Name(), skip)}
+		if info, err := d.Info(); err == nil {
+			f.Skip = f.Skip || (skip.SkipHidden && isHiddenOrSystemInfo(info))
+			if !info.Mode().IsRegular() {
+				// Sembolik bağlantı vb.: hedefin boyutu gerekiyor.
+				if target, statErr := os.Stat(filepath.Join(root, rel)); statErr == nil {
+					info = target
+				}
+			}
+			f.Info = info
+			f.Size = info.Size()
+		}
+		files = append(files, f)
+	}
 
 	if !includeSubdirs {
 		entries, err := os.ReadDir(root)
@@ -157,8 +176,8 @@ func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, 
 			return nil, err
 		}
 		for _, e := range entries {
-			if !e.IsDir() && !shouldSkip(filepath.Join(root, e.Name()), e.Name(), skip) {
-				files = append(files, e.Name())
+			if !e.IsDir() {
+				add(e.Name(), e)
 			}
 		}
 		return files, nil
@@ -171,24 +190,17 @@ func collectFiles(root string, includeSubdirs bool, manageDirs map[string]bool, 
 		if path == root {
 			return nil
 		}
-
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return relErr
-		}
-
 		if d.IsDir() {
-			base := filepath.Base(path)
-			if manageDirs[base] {
+			if manageDirs[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-
-		if shouldSkip(filepath.Join(root, rel), d.Name(), skip) {
-			return nil
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
 		}
-		files = append(files, rel)
+		add(rel, d)
 		return nil
 	})
 	if err != nil {
